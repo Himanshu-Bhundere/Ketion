@@ -23,6 +23,7 @@ class MainActivity: FlutterActivity() {
     private val CHANNEL = "com.example.ketion/assistive_ball"
     private val SHARE_CHANNEL = "com.example.ketion/share_target"
     private var shareMethodChannel: MethodChannel? = null
+    private var isShareChannelReady = false
     private val pendingShares = mutableListOf<Map<String, Any?>>()
     private var pendingPermissionResult: MethodChannel.Result? = null
     private var lastBallX: Int = -1
@@ -127,6 +128,7 @@ class MainActivity: FlutterActivity() {
         shareChannel.setMethodCallHandler { call, result ->
             when (call.method) {
                 "getPendingShares" -> {
+                    isShareChannelReady = true
                     val list = synchronized(pendingShares) {
                         val copy = ArrayList(pendingShares)
                         pendingShares.clear()
@@ -268,6 +270,7 @@ class MainActivity: FlutterActivity() {
 
     override fun onDestroy() {
         pendingPermissionResult = null
+        isShareChannelReady = false
         if (methodChannel != null) {
             methodChannel = null
         }
@@ -340,14 +343,18 @@ class MainActivity: FlutterActivity() {
             intent.clipData?.let { clipData ->
                 for (i in 0 until clipData.itemCount) {
                     val clipItem = clipData.getItemAt(i)
-                    clipItem.uri?.let { clipUri ->
+                    val clipUri = clipItem.uri
+                    if (clipUri != null) {
                         if (!urisToProcess.contains(clipUri)) {
                             urisToProcess.add(clipUri)
                         }
-                    }
-                    val clipText = (clipItem.text ?: clipItem.coerceToText(this))?.toString()
-                    if (urisToProcess.isEmpty() && receivedItems.isEmpty() && !clipText.isNullOrBlank()) {
-                        receivedItems.add(buildTextOrLinkItem(clipText))
+                    } else if (urisToProcess.isEmpty()) {
+                        val clipText = (clipItem.text ?: clipItem.coerceToText(this))?.toString()
+                        if (!clipText.isNullOrBlank() &&
+                            receivedItems.none { it["type"] == "text" || it["type"] == "link" }
+                        ) {
+                            receivedItems.add(buildTextOrLinkItem(clipText))
+                        }
                     }
                 }
             }
@@ -361,7 +368,7 @@ class MainActivity: FlutterActivity() {
         }
 
         if (receivedItems.isNotEmpty()) {
-            if (shareMethodChannel != null) {
+            if (shareMethodChannel != null && isShareChannelReady) {
                 shareMethodChannel?.invokeMethod("onShareReceived", receivedItems)
             } else {
                 synchronized(pendingShares) {
@@ -413,9 +420,11 @@ class MainActivity: FlutterActivity() {
 
             val resolvedFromResolver = if (uri.scheme == "content") contentResolver.getType(uri) else null
             val rawExt = MimeTypeMap.getFileExtensionFromUrl(name)?.lowercase()
-                ?: name?.substringAfterLast('.', "")?.lowercase()
+                ?.takeIf { it.isNotEmpty() }
+                ?: name?.substringAfterLast('.', "")?.lowercase()?.takeIf { it.isNotEmpty() && it != name?.lowercase() }
             val resolvedFromExt = if (!rawExt.isNullOrEmpty()) {
                 MimeTypeMap.getSingleton().getMimeTypeFromExtension(rawExt)
+                    ?: inferFallbackMimeType(rawExt)
             } else {
                 null
             }
@@ -444,9 +453,9 @@ class MainActivity: FlutterActivity() {
                 File(uri.path!!).inputStream()
             } else {
                 contentResolver.openInputStream(uri)
-            }
+            } ?: return null
 
-            inputStream?.use { input ->
+            inputStream.use { input ->
                 destFile.outputStream().use { output ->
                     input.copyTo(output)
                 }
@@ -462,6 +471,41 @@ class MainActivity: FlutterActivity() {
         } catch (e: Exception) {
             android.util.Log.e("MainActivity", "Failed to process shared URI: $uri", e)
             null
+        }
+    }
+
+    private fun inferFallbackMimeType(ext: String): String? {
+        return when (ext) {
+            "jpg", "jpeg" -> "image/jpeg"
+            "png" -> "image/png"
+            "gif" -> "image/gif"
+            "webp" -> "image/webp"
+            "bmp" -> "image/bmp"
+            "svg" -> "image/svg+xml"
+            "heic" -> "image/heic"
+            "heif" -> "image/heif"
+            "mp4" -> "video/mp4"
+            "mov" -> "video/quicktime"
+            "m4v" -> "video/x-m4v"
+            "avi" -> "video/x-msvideo"
+            "mkv" -> "video/x-matroska"
+            "webm" -> "video/webm"
+            "3gp" -> "video/3gpp"
+            "wmv" -> "video/x-ms-wmv"
+            "flv" -> "video/x-flv"
+            "mp3" -> "audio/mpeg"
+            "wav" -> "audio/wav"
+            "m4a" -> "audio/mp4"
+            "aac" -> "audio/aac"
+            "ogg" -> "audio/ogg"
+            "opus" -> "audio/opus"
+            "flac" -> "audio/flac"
+            "pdf" -> "application/pdf"
+            "md", "markdown" -> "text/markdown"
+            "txt", "log" -> "text/plain"
+            "csv" -> "text/csv"
+            "json" -> "application/json"
+            else -> null
         }
     }
 }

@@ -65,6 +65,9 @@
 		A10000012D00000100000002 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		A10000012D00000100000003 /* KetionShareExtension.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = KetionShareExtension.entitlements; sourceTree = "<group>"; };
 		A10000012D00000100000004 /* KetionShareExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = KetionShareExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		A10000012D00000100000013 /* Debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Debug.xcconfig; sourceTree = "<group>"; };
+		A10000012D00000100000014 /* Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Release.xcconfig; sourceTree = "<group>"; };
+		A10000012D00000100000015 /* Profile.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Profile.xcconfig; sourceTree = "<group>"; };
 		1498D2321E8E86230040F4C2 /* GeneratedPluginRegistrant.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = GeneratedPluginRegistrant.h; sourceTree = "<group>"; };
 		1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = GeneratedPluginRegistrant.m; sourceTree = "<group>"; };
 		331C807B294A618700263BE5 /* RunnerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunnerTests.swift; sourceTree = "<group>"; };
@@ -107,6 +110,9 @@
 				A10000012D00000100000001 /* ShareViewController.swift */,
 				A10000012D00000100000002 /* Info.plist */,
 				A10000012D00000100000003 /* KetionShareExtension.entitlements */,
+				A10000012D00000100000013 /* Debug.xcconfig */,
+				A10000012D00000100000014 /* Release.xcconfig */,
+				A10000012D00000100000015 /* Profile.xcconfig */,
 			);
 			path = KetionShareExtension;
 			sourceTree = "<group>";
@@ -395,7 +401,9 @@
 /* Begin XCBuildConfiguration section */
 		A10000012D0000010000000F /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = A10000012D00000100000013 /* Debug.xcconfig */;
 			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
 				CLANG_ENABLE_MODULES = YES;
 				CODE_SIGN_ENTITLEMENTS = KetionShareExtension/KetionShareExtension.entitlements;
 				CODE_SIGN_STYLE = Automatic;
@@ -409,7 +417,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = "$(FLUTTER_BUILD_NAME)";
 				PRODUCT_BUNDLE_IDENTIFIER = com.example.ketion.KetionShareExtension;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -422,7 +430,9 @@
 		};
 		A10000012D00000100000010 /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = A10000012D00000100000014 /* Release.xcconfig */;
 			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
 				CLANG_ENABLE_MODULES = YES;
 				CODE_SIGN_ENTITLEMENTS = KetionShareExtension/KetionShareExtension.entitlements;
 				CODE_SIGN_STYLE = Automatic;
@@ -436,7 +446,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = "$(FLUTTER_BUILD_NAME)";
 				PRODUCT_BUNDLE_IDENTIFIER = com.example.ketion.KetionShareExtension;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -449,7 +459,9 @@
 		};
 		A10000012D00000100000011 /* Profile */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = A10000012D00000100000015 /* Profile.xcconfig */;
 			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
 				CLANG_ENABLE_MODULES = YES;
 				CODE_SIGN_ENTITLEMENTS = KetionShareExtension/KetionShareExtension.entitlements;
 				CODE_SIGN_STYLE = Automatic;
@@ -463,7 +475,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = "$(FLUTTER_BUILD_NAME)";
 				PRODUCT_BUNDLE_IDENTIFIER = com.example.ketion.KetionShareExtension;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;

@@ -141,6 +141,8 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
       }
       if (::IsIconic(existing_hwnd)) {
         ::ShowWindow(existing_hwnd, SW_RESTORE);
+      } else if (!::IsWindowVisible(existing_hwnd)) {
+        ::ShowWindow(existing_hwnd, SW_SHOW);
       }
       ::SetForegroundWindow(existing_hwnd);
       ::CloseHandle(instance_mutex);
@@ -158,7 +160,11 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   Win32Window::Point origin(10, 10);
   Win32Window::Size size(1280, 720);
   if (!window.Create(L"ketion", origin, size)) {
-    if (instance_mutex != nullptr) ::CloseHandle(instance_mutex);
+    if (instance_mutex != nullptr) {
+      ::ReleaseMutex(instance_mutex);
+      ::CloseHandle(instance_mutex);
+    }
+    ::OleUninitialize();
     return EXIT_FAILURE;
   }
   window.SetQuitOnClose(true);

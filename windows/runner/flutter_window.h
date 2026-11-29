@@ -45,6 +45,7 @@ class FlutterWindow : public Win32Window {
   void ExitOverlayMode();
 
   bool is_overlay_mode_ = false;
+  bool share_channel_ready_ = false;
   bool was_iconic_before_overlay_ = false;
   RECT normal_rect_ = {0, 0, 0, 0};
   WINDOWPLACEMENT normal_placement_ = {sizeof(WINDOWPLACEMENT)};

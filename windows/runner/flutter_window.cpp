@@ -31,21 +31,31 @@ std::string InferMimeTypeFromFilename(const std::string& filename) {
   if (ext == "bmp") return "image/bmp";
   if (ext == "svg") return "image/svg+xml";
   if (ext == "heic") return "image/heic";
+  if (ext == "heif") return "image/heif";
+  if (ext == "tif" || ext == "tiff") return "image/tiff";
+  if (ext == "ico") return "image/x-icon";
   if (ext == "mp4") return "video/mp4";
   if (ext == "mov") return "video/quicktime";
   if (ext == "m4v") return "video/x-m4v";
   if (ext == "avi") return "video/x-msvideo";
   if (ext == "mkv") return "video/x-matroska";
   if (ext == "webm") return "video/webm";
+  if (ext == "3gp") return "video/3gpp";
+  if (ext == "wmv") return "video/x-ms-wmv";
+  if (ext == "flv") return "video/x-flv";
+  if (ext == "ts") return "video/mp2t";
   if (ext == "mp3") return "audio/mpeg";
   if (ext == "wav") return "audio/wav";
   if (ext == "m4a") return "audio/mp4";
   if (ext == "aac") return "audio/aac";
   if (ext == "ogg") return "audio/ogg";
+  if (ext == "opus") return "audio/opus";
   if (ext == "flac") return "audio/flac";
+  if (ext == "wma") return "audio/x-ms-wma";
   if (ext == "pdf") return "application/pdf";
   if (ext == "md" || ext == "markdown") return "text/markdown";
-  if (ext == "txt") return "text/plain";
+  if (ext == "txt" || ext == "log") return "text/plain";
+  if (ext == "rtf") return "application/rtf";
   if (ext == "csv") return "text/csv";
   if (ext == "html" || ext == "htm") return "text/html";
   if (ext == "json") return "application/json";
@@ -69,6 +79,30 @@ std::wstring Utf16FromUtf8(const std::string& utf8) {
   ::MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(),
                         static_cast<int>(utf8.size()), &wide[0], len);
   return wide;
+}
+
+std::string DecodeFileUriToPath(const std::string& uri) {
+  std::string path = uri.substr(7);  // strip "file://"
+  if (path.size() >= 3 && path[0] == '/' &&
+      std::isalpha(static_cast<unsigned char>(path[1])) && path[2] == ':') {
+    path = path.substr(1);
+  }
+  std::string decoded;
+  decoded.reserve(path.size());
+  for (size_t i = 0; i < path.size(); ++i) {
+    if (path[i] == '%' && i + 2 < path.size() &&
+        std::isxdigit(static_cast<unsigned char>(path[i + 1])) &&
+        std::isxdigit(static_cast<unsigned char>(path[i + 2]))) {
+      int value = std::stoi(path.substr(i + 1, 2), nullptr, 16);
+      decoded.push_back(static_cast<char>(value));
+      i += 2;
+    } else if (path[i] == '/') {
+      decoded.push_back('\\');
+    } else {
+      decoded.push_back(path[i]);
+    }
+  }
+  return decoded;
 }
 
 }  // namespace
@@ -106,6 +140,10 @@ void FlutterWindow::ProcessIncomingArguments(
       continue;
     }
 
+    if (arg.rfind("file://", 0) == 0) {
+      arg = DecodeFileUriToPath(arg);
+    }
+
     std::wstring wide_path = Utf16FromUtf8(arg);
     if (wide_path.empty()) continue;
 
@@ -133,7 +171,7 @@ void FlutterWindow::ProcessIncomingArguments(
 
   if (items.empty()) return;
 
-  if (emit_if_ready && share_channel_) {
+  if (emit_if_ready && share_channel_ && share_channel_ready_) {
     flutter::EncodableList encoded_list;
     for (const auto& item : items) {
       encoded_list.push_back(flutter::EncodableValue(item));
@@ -302,6 +340,7 @@ bool FlutterWindow::OnCreate() {
              std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result) {
         const std::string& method = call.method_name();
         if (method == "getPendingShares") {
+          share_channel_ready_ = true;
           flutter::EncodableList list;
           for (const auto& item : pending_shares_) {
             list.push_back(flutter::EncodableValue(item));
@@ -515,6 +554,7 @@ void FlutterWindow::OnDestroy() {
     assistive_ball_window_ = nullptr;
   }
   if (share_channel_) {
+    share_channel_ready_ = false;
     share_channel_ = nullptr;
   }
   if (assistive_ball_channel_) {
@@ -551,6 +591,8 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
       }
       if (::IsIconic(hwnd)) {
         ::ShowWindow(hwnd, SW_RESTORE);
+      } else if (!::IsWindowVisible(hwnd)) {
+        ::ShowWindow(hwnd, SW_SHOW);
       }
       ::SetForegroundWindow(hwnd);
       return 1;

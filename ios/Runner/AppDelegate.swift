@@ -16,7 +16,9 @@ import UIKit
       shareChannel.setMethodCallHandler { [weak self] (call: FlutterMethodCall, result: @escaping FlutterResult) in
         guard let self = self else { return }
         if call.method == "getPendingShares" {
-          result(self.readPendingShares())
+          let shares = self.readPendingShares()
+          self.clearPendingShares()
+          result(shares)
         } else if call.method == "clearPendingShares" {
           self.clearPendingShares()
           result(nil)

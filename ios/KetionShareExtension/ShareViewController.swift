@@ -35,6 +35,7 @@ class ShareViewController: UIViewController {
 
         let group = DispatchGroup()
         var extractedItems: [[String: Any]] = []
+        var fallbackTexts: [String] = []
 
         for item in items {
             let attachments = item.attachments ?? []
@@ -72,9 +73,12 @@ class ShareViewController: UIViewController {
                 // 2. Image types (Photos, Screenshots, Live Photos, third-party apps)
                 else if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
                     group.enter()
-                    let typeId = preferredTypeIdentifier(for: provider, matching: [.image])
-                        ?? UTType.image.identifier
-                    loadImage(provider: provider, typeId: typeId) { itemMap in
+                    let candidates = candidateTypeIdentifiers(
+                        for: provider,
+                        matching: [.image],
+                        fallbacks: [UTType.image.identifier, UTType.fileURL.identifier]
+                    )
+                    loadImageFromCandidates(provider: provider, typeIds: candidates) { itemMap in
                         if let itemMap = itemMap {
                             self.syncQueue.sync { extractedItems.append(itemMap) }
                         }
@@ -170,18 +174,29 @@ class ShareViewController: UIViewController {
                 }
             }
 
-            if !itemHandledAttachment,
-               let text = item.attributedContentText?.string.trimmingCharacters(in: .whitespacesAndNewlines),
+            if let text = item.attributedContentText?.string.trimmingCharacters(in: .whitespacesAndNewlines),
                !text.isEmpty {
-                syncQueue.sync {
-                    extractedItems.append(makeTextOrLinkItem(text))
+                if !itemHandledAttachment {
+                    syncQueue.sync {
+                        extractedItems.append(makeTextOrLinkItem(text))
+                    }
+                } else {
+                    syncQueue.sync {
+                        fallbackTexts.append(text)
+                    }
                 }
             }
         }
 
         group.notify(queue: .main) { [weak self] in
             guard let self = self else { return }
-            self.savePendingShares(extractedItems)
+            let finalItems: [[String: Any]] = self.syncQueue.sync {
+                if extractedItems.isEmpty && !fallbackTexts.isEmpty {
+                    return fallbackTexts.map { self.makeTextOrLinkItem($0) }
+                }
+                return extractedItems
+            }
+            self.savePendingShares(finalItems)
             self.completeExtension()
         }
     }
@@ -273,7 +288,11 @@ class ShareViewController: UIViewController {
             }
 
             if let temporaryURL = temporaryURL,
-               let itemMap = self.copyFileToAppGroup(url: temporaryURL, typeId: typeId) {
+               let itemMap = self.copyFileToAppGroup(
+                   url: temporaryURL,
+                   typeId: typeId,
+                   fallbackExtension: fallbackExtension
+               ) {
                 completion(itemMap)
                 return
             }
@@ -287,7 +306,11 @@ class ShareViewController: UIViewController {
 
                 if let url = data as? URL {
                     if url.isFileURL {
-                        completion(self.copyFileToAppGroup(url: url, typeId: typeId))
+                        completion(self.copyFileToAppGroup(
+                            url: url,
+                            typeId: typeId,
+                            fallbackExtension: fallbackExtension
+                        ))
                     } else if let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" {
                         completion([
                             "type": "link",
@@ -295,7 +318,11 @@ class ShareViewController: UIViewController {
                             "url": url.absoluteString
                         ])
                     } else {
-                        completion(self.copyFileToAppGroup(url: url, typeId: typeId))
+                        completion(self.copyFileToAppGroup(
+                            url: url,
+                            typeId: typeId,
+                            fallbackExtension: fallbackExtension
+                        ))
                     }
                     return
                 }
@@ -303,7 +330,11 @@ class ShareViewController: UIViewController {
                 if let rawData = data as? Data {
                     if let parsedUrl = URL(dataRepresentation: rawData, relativeTo: nil),
                        parsedUrl.isFileURL,
-                       let itemMap = self.copyFileToAppGroup(url: parsedUrl, typeId: typeId) {
+                       let itemMap = self.copyFileToAppGroup(
+                           url: parsedUrl,
+                           typeId: typeId,
+                           fallbackExtension: fallbackExtension
+                       ) {
                         completion(itemMap)
                         return
                     }
@@ -328,6 +359,30 @@ class ShareViewController: UIViewController {
         }
     }
 
+    private func loadImageFromCandidates(
+        provider: NSItemProvider,
+        typeIds: [String],
+        index: Int = 0,
+        completion: @escaping ([String: Any]?) -> Void
+    ) {
+        guard index < typeIds.count else {
+            completion(nil)
+            return
+        }
+        loadImage(provider: provider, typeId: typeIds[index]) { [weak self] itemMap in
+            if let itemMap = itemMap {
+                completion(itemMap)
+            } else {
+                self?.loadImageFromCandidates(
+                    provider: provider,
+                    typeIds: typeIds,
+                    index: index + 1,
+                    completion: completion
+                )
+            }
+        }
+    }
+
     private func loadImage(
         provider: NSItemProvider,
         typeId: String,
@@ -338,7 +393,8 @@ class ShareViewController: UIViewController {
                 completion(nil)
                 return
             }
-            if let url = tempUrl, let itemMap = self.copyFileToAppGroup(url: url, typeId: typeId) {
+            if let url = tempUrl,
+               let itemMap = self.copyFileToAppGroup(url: url, typeId: typeId, fallbackExtension: "jpg") {
                 completion(itemMap)
                 return
             }
@@ -349,7 +405,7 @@ class ShareViewController: UIViewController {
                     return
                 }
                 if let url = data as? URL {
-                    completion(self.copyFileToAppGroup(url: url, typeId: typeId))
+                    completion(self.copyFileToAppGroup(url: url, typeId: typeId, fallbackExtension: "jpg"))
                 } else if let image = data as? UIImage,
                           let imageData = image.jpegData(compressionQuality: 0.95) ?? image.pngData() {
                     let ext = image.jpegData(compressionQuality: 0.95) != nil ? "jpg" : "png"
@@ -357,7 +413,13 @@ class ShareViewController: UIViewController {
                 } else if let rawData = data as? Data {
                     completion(self.writeDataToAppGroup(rawData, typeId: typeId, fallbackExtension: "jpg"))
                 } else {
-                    completion(nil)
+                    provider.loadDataRepresentation(forTypeIdentifier: typeId) { [weak self] rawData, _ in
+                        guard let self = self, let rawData = rawData else {
+                            completion(nil)
+                            return
+                        }
+                        completion(self.writeDataToAppGroup(rawData, typeId: typeId, fallbackExtension: "jpg"))
+                    }
                 }
             }
         }
@@ -386,23 +448,10 @@ class ShareViewController: UIViewController {
                 return
             }
 
-            if let rawData = data as? Data {
-                if let parsedUrl = URL(dataRepresentation: rawData, relativeTo: nil) {
-                    if parsedUrl.isFileURL {
-                        completion(self.copyFileToAppGroup(url: parsedUrl, typeId: UTType.fileURL.identifier))
-                    } else {
-                        completion([
-                            "type": "link",
-                            "name": parsedUrl.absoluteString,
-                            "url": parsedUrl.absoluteString
-                        ])
-                    }
-                    return
-                }
-                if let str = String(data: rawData, encoding: .utf8) {
-                    completion(self.makeTextOrLinkItem(str))
-                    return
-                }
+            if let rawData = data as? Data,
+               let parsed = self.extractUrlOrTextItem(from: rawData) {
+                completion(parsed)
+                return
             }
 
             if let text = data as? String {
@@ -410,8 +459,43 @@ class ShareViewController: UIViewController {
                 return
             }
 
-            completion(nil)
+            provider.loadDataRepresentation(forTypeIdentifier: UTType.url.identifier) { [weak self] rawData, _ in
+                guard let self = self else {
+                    completion(nil)
+                    return
+                }
+                if let rawData = rawData,
+                   let parsed = self.extractUrlOrTextItem(from: rawData) {
+                    completion(parsed)
+                    return
+                }
+                if provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) {
+                    self.loadText(provider: provider, typeId: UTType.plainText.identifier, completion: completion)
+                } else {
+                    completion(nil)
+                }
+            }
         }
+    }
+
+    private func extractUrlOrTextItem(from rawData: Data) -> [String: Any]? {
+        if let parsedUrl = URL(dataRepresentation: rawData, relativeTo: nil) {
+            if parsedUrl.isFileURL {
+                return copyFileToAppGroup(url: parsedUrl, typeId: UTType.fileURL.identifier)
+            }
+            if let scheme = parsedUrl.scheme, !scheme.isEmpty {
+                return [
+                    "type": "link",
+                    "name": parsedUrl.absoluteString,
+                    "url": parsedUrl.absoluteString
+                ]
+            }
+        }
+        if let str = String(data: rawData, encoding: .utf8),
+           !str.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return makeTextOrLinkItem(str)
+        }
+        return nil
     }
 
     private func loadText(
@@ -465,7 +549,11 @@ class ShareViewController: UIViewController {
         ]
     }
 
-    private func copyFileToAppGroup(url: URL, typeId: String? = nil) -> [String: Any]? {
+    private func copyFileToAppGroup(
+        url: URL,
+        typeId: String? = nil,
+        fallbackExtension: String? = nil
+    ) -> [String: Any]? {
         let isSecurityScoped = url.startAccessingSecurityScopedResource()
         defer {
             if isSecurityScoped {
@@ -480,10 +568,12 @@ class ShareViewController: UIViewController {
         let sharedDir = groupURL.appendingPathComponent("shared_incoming", isDirectory: true)
         try? FileManager.default.createDirectory(at: sharedDir, withIntermediateDirectories: true, attributes: nil)
 
-        var fileName = url.lastPathComponent
+        var fileName = (url.lastPathComponent as NSString).lastPathComponent
+        let resolvedExt = typeId.flatMap { UTType($0)?.preferredFilenameExtension } ?? fallbackExtension
         if fileName.isEmpty || fileName == "/" {
-            let ext = typeId.flatMap { UTType($0)?.preferredFilenameExtension } ?? "bin"
-            fileName = "shared_file.\(ext)"
+            fileName = "shared_file.\(resolvedExt ?? "bin")"
+        } else if (fileName as NSString).pathExtension.isEmpty, let ext = resolvedExt, !ext.isEmpty {
+            fileName = "\(fileName).\(ext)"
         }
         let uniquePrefix = "\(Int(Date().timeIntervalSince1970))_\(UUID().uuidString.prefix(8))"
         let destURL = sharedDir.appendingPathComponent("\(uniquePrefix)_\(fileName)")

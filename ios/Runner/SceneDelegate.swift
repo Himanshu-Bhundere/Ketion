@@ -7,6 +7,7 @@ class SceneDelegate: FlutterSceneDelegate {
   private static let appGroupId = "group.com.example.ketion"
   private static var pendingShares: [[String: Any]] = []
   private static var shareMethodChannel: FlutterMethodChannel?
+  private static var isShareChannelReady = false
 
   override func scene(
     _ scene: UIScene,
@@ -62,6 +63,7 @@ class SceneDelegate: FlutterSceneDelegate {
 
     channel.setMethodCallHandler { (call: FlutterMethodCall, result: @escaping FlutterResult) in
       if call.method == "getPendingShares" {
+        Self.isShareChannelReady = true
         var shares = Self.pendingShares
         Self.pendingShares.removeAll()
         shares.append(contentsOf: Self.readAppGroupPendingShares())
@@ -110,7 +112,7 @@ class SceneDelegate: FlutterSceneDelegate {
 
     guard !receivedItems.isEmpty else { return }
 
-    if let channel = Self.shareMethodChannel {
+    if let channel = Self.shareMethodChannel, Self.isShareChannelReady {
       channel.invokeMethod("onShareReceived", arguments: receivedItems)
     } else {
       Self.pendingShares.append(contentsOf: receivedItems)

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:ketion/core/utils/mime_type_utils.dart';
 import 'package:ketion/features/incoming_share/domain/models/incoming_share_item.dart';
 import 'package:ketion/features/incoming_share/presentation/providers/incoming_share_provider.dart';
 import 'package:ketion/features/incoming_share/presentation/widgets/incoming_share_note_picker.dart';
@@ -269,5 +270,42 @@ void main() {
         expect(find.byType(IncomingShareNotePicker), findsNothing);
       },
     );
+  });
+
+  group('MimeTypeUtils', () {
+    test('infers video, image, audio, and document MIME types from extensions', () {
+      expect(MimeTypeUtils.inferFromFilename('clip.MOV'), 'video/quicktime');
+      expect(MimeTypeUtils.inferFromFilename('clip.mp4'), 'video/mp4');
+      expect(MimeTypeUtils.inferFromFilename('clip.m4v'), 'video/x-m4v');
+      expect(MimeTypeUtils.inferFromFilename('clip.mkv'), 'video/x-matroska');
+      expect(MimeTypeUtils.inferFromFilename('photo.heic'), 'image/heic');
+      expect(MimeTypeUtils.inferFromFilename('photo.heif'), 'image/heif');
+      expect(MimeTypeUtils.inferFromFilename('voice.m4a'), 'audio/mp4');
+      expect(MimeTypeUtils.inferFromFilename('doc.pdf'), 'application/pdf');
+    });
+
+    test('resolves generic octet-stream MIME types using filename fallback', () {
+      expect(
+        MimeTypeUtils.resolve(
+          mimeType: 'application/octet-stream',
+          filename: 'IMG_1234.MOV',
+        ),
+        'video/quicktime',
+      );
+      expect(
+        MimeTypeUtils.resolve(
+          mimeType: '*/*',
+          filename: 'IMG_1234.HEIC',
+        ),
+        'image/heic',
+      );
+      expect(
+        MimeTypeUtils.resolve(
+          mimeType: 'video/mp4',
+          filename: 'shared_item.bin',
+        ),
+        'video/mp4',
+      );
+    });
   });
 }

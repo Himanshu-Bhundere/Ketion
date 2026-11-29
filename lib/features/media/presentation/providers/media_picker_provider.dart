@@ -3,6 +3,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../../../../core/utils/mime_type_utils.dart';
 import '../../domain/entities/attachment.dart';
 import '../../domain/repositories/attachment_repository.dart';
 import '../../data/repositories/attachment_repository_impl.dart';
@@ -60,20 +61,11 @@ class MediaPickerService {
     String? mimeType,
   }) async {
     try {
-      String resolvedMimeType = mimeType ?? 'application/octet-stream';
-      if (mimeType == null || mimeType == 'application/octet-stream') {
-        final extension = file.extension?.toLowerCase() ??
-            file.name.split('.').last.toLowerCase();
-        if (['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'svg'].contains(extension)) {
-          resolvedMimeType = 'image/${extension == 'jpg' ? 'jpeg' : extension}';
-        } else if (['mp4', 'mov', 'avi', 'mkv', 'webm'].contains(extension)) {
-          resolvedMimeType = 'video/$extension';
-        } else if (['mp3', 'wav', 'm4a', 'aac', 'ogg', 'flac'].contains(extension)) {
-          resolvedMimeType = 'audio/$extension';
-        } else if (extension == 'pdf') {
-          resolvedMimeType = 'application/pdf';
-        }
-      }
+      final resolvedMimeType = MimeTypeUtils.resolve(
+        mimeType: mimeType,
+        filename: file.name,
+        extension: file.extension,
+      );
 
       final attachment = await _repository.saveAttachment(
         pageId: pageId,

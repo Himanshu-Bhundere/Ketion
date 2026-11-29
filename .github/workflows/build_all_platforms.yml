@@ -128,6 +128,31 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Ensure unzip is available (workaround for runner-images#15504)
+        shell: bash
+        run: |
+          if ! command -v unzip >/dev/null 2>&1; then
+            mkdir -p "$RUNNER_TEMP/unzip-bin"
+            printf '%s\n' \
+              '#!/bin/bash' \
+              'set -eu' \
+              'archive=""' \
+              'dest="."' \
+              'while [ "$#" -gt 0 ]; do' \
+              '  case "$1" in' \
+              '    -d) dest="$2"; shift 2 ;;' \
+              '    -d*) dest="${1#-d}"; shift ;;' \
+              '    -*) shift ;;' \
+              '    *) [ -z "$archive" ] && archive="$1"; shift ;;' \
+              '  esac' \
+              'done' \
+              'mkdir -p "$dest"' \
+              '"$(cygpath --sysdir)/tar.exe" -xf "$archive" -C "$dest"' \
+              > "$RUNNER_TEMP/unzip-bin/unzip"
+            chmod +x "$RUNNER_TEMP/unzip-bin/unzip"
+            cygpath -w "$RUNNER_TEMP/unzip-bin" >> "$GITHUB_PATH"
+          fi
+
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:

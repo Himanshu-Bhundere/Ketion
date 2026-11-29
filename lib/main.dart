@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:ketion/core/bootstrap/app_bootstrap.dart';
+import 'package:ketion/core/utils/mime_type_utils.dart';
 import 'package:ketion/core/theme/app_theme.dart';
 import 'package:ketion/core/theme/app_colors.dart';
 import 'package:ketion/core/router/app_router.dart';
@@ -12,6 +13,7 @@ import 'package:ketion/features/settings/presentation/providers/settings_provide
 import 'package:ketion/features/reminders/presentation/providers/reminder_providers.dart';
 import 'package:ketion/core/bootstrap/notification_bootstrap.dart';
 import 'package:ketion/features/assistive_ball/presentation/widgets/root_assistive_ball_overlay.dart';
+import 'package:ketion/features/incoming_share/data/services/incoming_share_service.dart';
 import 'package:ketion/features/incoming_share/domain/models/incoming_share_item.dart';
 import 'package:ketion/features/incoming_share/presentation/providers/incoming_share_provider.dart';
 
@@ -107,6 +109,41 @@ class _KetionAppState extends ConsumerState<KetionApp>
     }
   }
 
+  Future<void> _dispatchIncomingShares(
+    List<IncomingShareItem> items, {
+    int remainingAttempts = 20,
+  }) async {
+    if (!mounted || items.isEmpty) return;
+
+    final ctx = rootNavigatorKey.currentContext;
+    if (ctx != null && ctx.mounted) {
+      await ref
+          .read(incomingShareCoordinatorProvider)
+          .handleIncomingItems(ctx, items);
+      return;
+    }
+
+    if (remainingAttempts <= 0) return;
+    Future.delayed(const Duration(milliseconds: 50), () {
+      if (!mounted) return;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        unawaited(
+          _dispatchIncomingShares(
+            items,
+            remainingAttempts: remainingAttempts - 1,
+          ),
+        );
+      });
+    });
+  }
+
+  Future<void> _consumePendingShares(IncomingShareService shareService) async {
+    final pendingShares = await shareService.getPendingShares();
+    if (pendingShares.isEmpty || !mounted) return;
+    await shareService.clearPendingShares();
+    await _dispatchIncomingShares(pendingShares);
+  }
+
   @override
   void initState() {
     super.initState();
@@ -137,56 +174,16 @@ class _KetionAppState extends ConsumerState<KetionApp>
       }
     });
 
-    // Listen for incoming share intents (Android/iOS)
+    // Listen for incoming share intents (Android/iOS/Windows)
     final shareService = ref.read(incomingShareServiceProvider);
     _shareSubscription = shareService.onShareReceived.listen((items) {
-      void dispatch(BuildContext ctx) {
-        unawaited(
-          ref
-              .read(incomingShareCoordinatorProvider)
-              .handleIncomingItems(ctx, items),
-        );
-      }
-
-      final context = rootNavigatorKey.currentContext;
-      if (context != null && context.mounted) {
-        dispatch(context);
-      } else {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          final ctx = rootNavigatorKey.currentContext;
-          if (ctx != null && ctx.mounted) {
-            dispatch(ctx);
-          }
-        });
-      }
+      unawaited(_dispatchIncomingShares(items));
     });
 
     // Check for pending cold-start shares
-    Future.delayed(const Duration(milliseconds: 600), () async {
-      final pendingShares = await shareService.getPendingShares();
-      if (pendingShares.isNotEmpty) {
-        final currentCtx = rootNavigatorKey.currentContext;
-        if (currentCtx != null && currentCtx.mounted) {
-          await shareService.clearPendingShares();
-          if (currentCtx.mounted) {
-            await ref
-                .read(incomingShareCoordinatorProvider)
-                .handleIncomingItems(currentCtx, pendingShares);
-          }
-        } else {
-          WidgetsBinding.instance.addPostFrameCallback((_) async {
-            final delayedCtx = rootNavigatorKey.currentContext;
-            if (delayedCtx != null && delayedCtx.mounted) {
-              await shareService.clearPendingShares();
-              if (delayedCtx.mounted) {
-                await ref
-                    .read(incomingShareCoordinatorProvider)
-                    .handleIncomingItems(delayedCtx, pendingShares);
-              }
-            }
-          });
-        }
-      }
+    Future.delayed(const Duration(milliseconds: 600), () {
+      if (!mounted) return;
+      unawaited(_consumePendingShares(shareService));
     });
   }
 
@@ -196,19 +193,7 @@ class _KetionAppState extends ConsumerState<KetionApp>
       _cleanupExpiredReminders();
 
       final shareService = ref.read(incomingShareServiceProvider);
-      shareService.getPendingShares().then((pendingShares) async {
-        if (pendingShares.isNotEmpty) {
-          final context = rootNavigatorKey.currentContext;
-          if (context != null && context.mounted) {
-            await shareService.clearPendingShares();
-            if (context.mounted) {
-              await ref
-                  .read(incomingShareCoordinatorProvider)
-                  .handleIncomingItems(context, pendingShares);
-            }
-          }
-        }
-      });
+      unawaited(_consumePendingShares(shareService));
     }
   }
 
@@ -266,27 +251,10 @@ class _KetionAppState extends ConsumerState<KetionApp>
                 final items = <IncomingShareItem>[];
                 for (final file in detail.files) {
                   final length = await file.length();
-                  String? mimeType = file.mimeType;
-                  if (mimeType == null || mimeType.isEmpty) {
-                    final ext = file.name.split('.').last.toLowerCase();
-                    if (['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'svg', 'heic'].contains(ext)) {
-                      mimeType = ext == 'jpg' ? 'image/jpeg' : (ext == 'svg' ? 'image/svg+xml' : 'image/$ext');
-                    } else if (['mp4', 'mov', 'avi', 'mkv', 'm4v', 'webm'].contains(ext)) {
-                      mimeType = ext == 'mov' ? 'video/quicktime' : 'video/$ext';
-                    } else if (['mp3', 'wav', 'm4a', 'aac', 'ogg', 'flac'].contains(ext)) {
-                      mimeType = ext == 'mp3' ? 'audio/mpeg' : (ext == 'm4a' ? 'audio/mp4' : 'audio/$ext');
-                    } else if (ext == 'pdf') {
-                      mimeType = 'application/pdf';
-                    } else if (ext == 'md' || ext == 'markdown') {
-                      mimeType = 'text/markdown';
-                    } else if (ext == 'txt' || ext == 'log') {
-                      mimeType = 'text/plain';
-                    } else if (ext == 'json') {
-                      mimeType = 'application/json';
-                    } else {
-                      mimeType = 'application/octet-stream';
-                    }
-                  }
+                  final mimeType = MimeTypeUtils.resolve(
+                    mimeType: file.mimeType,
+                    filename: file.name,
+                  );
                   items.add(
                     IncomingShareItem(
                       type: IncomingShareType.file,

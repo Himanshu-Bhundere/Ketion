@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/services.dart';
 import 'package:super_editor/super_editor.dart';
 
+import '../../../../core/utils/mime_type_utils.dart';
 import '../../../../core/utils/result.dart';
 import '../../../pages/presentation/providers/page_providers.dart';
 import 'package:ketion/features/editor/presentation/widgets/ketion_edit_request_handler.dart';
@@ -660,19 +661,10 @@ class SuperEditorHostState extends ConsumerState<SuperEditorHost> {
       _adapter.registry
           .registerPendingMapping(nodeId: newNodeId, blockId: newBlockId);
 
-      String mimeType = item.mimeType ?? 'application/octet-stream';
-      if (mimeType == 'application/octet-stream' || mimeType.isEmpty) {
-        final ext = item.name.split('.').last.toLowerCase();
-        if (['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'svg'].contains(ext)) {
-          mimeType = 'image/${ext == 'jpg' ? 'jpeg' : ext}';
-        } else if (['mp4', 'mov', 'avi', 'mkv', 'webm'].contains(ext)) {
-          mimeType = 'video/$ext';
-        } else if (['mp3', 'wav', 'm4a', 'aac', 'ogg', 'flac'].contains(ext)) {
-          mimeType = 'audio/$ext';
-        } else if (ext == 'pdf') {
-          mimeType = 'application/pdf';
-        }
-      }
+      final mimeType = MimeTypeUtils.resolve(
+        mimeType: item.mimeType,
+        filename: item.name,
+      );
       final attachment =
           await ref.read(attachmentRepositoryProvider).saveAttachment(
                 pageId: widget.pageId,

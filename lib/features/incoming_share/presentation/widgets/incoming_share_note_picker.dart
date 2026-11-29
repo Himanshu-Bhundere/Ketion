@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../../core/utils/mime_type_utils.dart';
 import '../../../pages/presentation/providers/page_providers.dart';
 import '../../domain/models/incoming_share_item.dart';
 
@@ -424,23 +425,14 @@ class _IncomingShareNotePickerState
   }
 
   IconData _getFileIcon(String? mimeType, String fileName) {
-    if (mimeType != null) {
-      if (mimeType.startsWith('image/')) return Icons.image_outlined;
-      if (mimeType.startsWith('video/')) return Icons.movie_outlined;
-      if (mimeType.startsWith('audio/')) return Icons.audiotrack_outlined;
-      if (mimeType == 'application/pdf') return Icons.picture_as_pdf_outlined;
-    }
-    final ext = fileName.split('.').last.toLowerCase();
-    if (['jpg', 'jpeg', 'png', 'webp', 'gif'].contains(ext)) {
-      return Icons.image_outlined;
-    }
-    if (['mp4', 'mov', 'avi', 'mkv'].contains(ext)) {
-      return Icons.movie_outlined;
-    }
-    if (['mp3', 'wav', 'm4a', 'flac'].contains(ext)) {
-      return Icons.audiotrack_outlined;
-    }
-    if (ext == 'pdf') return Icons.picture_as_pdf_outlined;
+    final resolved = MimeTypeUtils.resolve(
+      mimeType: mimeType,
+      filename: fileName,
+    );
+    if (resolved.startsWith('image/')) return Icons.image_outlined;
+    if (resolved.startsWith('video/')) return Icons.movie_outlined;
+    if (resolved.startsWith('audio/')) return Icons.audiotrack_outlined;
+    if (resolved == 'application/pdf') return Icons.picture_as_pdf_outlined;
     return Icons.insert_drive_file_outlined;
   }
 }

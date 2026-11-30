@@ -3,7 +3,7 @@ import UIKit
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
-  private let appGroupId = "group.com.example.ketion"
+  private var appGroupId: String { SceneDelegate.resolveAppGroupId() }
   private let shareChannelName = "com.example.ketion/share_target"
 
   override func application(

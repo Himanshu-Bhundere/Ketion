@@ -6,7 +6,19 @@ import AVFoundation
 
 @objc(ShareViewController)
 class ShareViewController: UIViewController {
-    private let appGroupId = "group.com.example.ketion"
+    private var appGroupId: String {
+        if let altGroups = Bundle.main.object(forInfoDictionaryKey: "ALTAppGroups") as? [String],
+           let firstGroup = altGroups.first,
+           !firstGroup.isEmpty {
+            return firstGroup
+        }
+        if let configuredGroup = Bundle.main.object(forInfoDictionaryKey: "AppGroupId") as? String,
+           !configuredGroup.isEmpty,
+           !configuredGroup.contains("$(") {
+            return configuredGroup
+        }
+        return "group.com.example.ketion"
+    }
     private var activityIndicator: UIActivityIndicatorView!
     private let syncQueue = DispatchQueue(label: "com.example.ketion.share_sync")
 

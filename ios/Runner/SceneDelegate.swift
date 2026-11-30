@@ -4,7 +4,20 @@ import UniformTypeIdentifiers
 
 class SceneDelegate: FlutterSceneDelegate {
   private static let shareChannelName = "com.example.ketion/share_target"
-  private static let appGroupId = "group.com.example.ketion"
+  static func resolveAppGroupId() -> String {
+    if let altGroups = Bundle.main.object(forInfoDictionaryKey: "ALTAppGroups") as? [String],
+       let firstGroup = altGroups.first,
+       !firstGroup.isEmpty {
+      return firstGroup
+    }
+    if let configuredGroup = Bundle.main.object(forInfoDictionaryKey: "AppGroupId") as? String,
+       !configuredGroup.isEmpty,
+       !configuredGroup.contains("$(") {
+      return configuredGroup
+    }
+    return "group.com.example.ketion"
+  }
+  private static var appGroupId: String { resolveAppGroupId() }
   private static var pendingShares: [[String: Any]] = []
   private static var shareMethodChannel: FlutterMethodChannel?
   private static var isShareChannelReady = false
@@ -21,6 +34,11 @@ class SceneDelegate: FlutterSceneDelegate {
     if !connectionOptions.urlContexts.isEmpty {
       handleIncomingUrls(connectionOptions.urlContexts)
     }
+  }
+
+  override func sceneDidBecomeActive(_ scene: UIScene) {
+    super.sceneDidBecomeActive(scene)
+    setupShareChannelIfNeeded()
   }
 
   override func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {

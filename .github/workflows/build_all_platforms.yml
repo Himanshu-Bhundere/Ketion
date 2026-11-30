@@ -208,32 +208,71 @@ jobs:
 
       - name: Package and Ad-Hoc Sign IPA
         run: |
-          # Dynamically locate Runner.app (handles Release-iphoneos or iphoneos)
-          APP_PATH=$(find build/ios -type d -name "Runner.app" | head -n 1)
-          if [ -z "$APP_PATH" ]; then
+          REPO_ROOT="$PWD"
+          RUNNER_ENTITLEMENTS="$REPO_ROOT/ios/Runner/Runner.entitlements"
+          EXT_ENTITLEMENTS="$REPO_ROOT/ios/KetionShareExtension/KetionShareExtension.entitlements"
+
+          # Prefer Xcode's direct Release-iphoneos output, falling back to Runner.app lookup
+          APP_PATH=""
+          if [ -d "build/ios/Release-iphoneos/Runner.app" ]; then
+            APP_PATH="build/ios/Release-iphoneos/Runner.app"
+          elif [ -d "build/ios/iphoneos/Runner.app" ]; then
+            APP_PATH="build/ios/iphoneos/Runner.app"
+          else
+            APP_PATH=$(find build/ios -type d -name "Runner.app" | head -n 1)
+          fi
+
+          if [ -z "$APP_PATH" ] || [ ! -d "$APP_PATH" ]; then
             echo "Error: Runner.app not found under build/ios"
             ls -la build/ios
             exit 1
           fi
           echo "Found Runner.app at: $APP_PATH"
 
-          # Ensure build/ios/iphoneos has Runner.app for packaging and artifact upload
           mkdir -p build/ios/iphoneos
-          if [ "$APP_PATH" != "build/ios/iphoneos/Runner.app" ]; then
-            rm -rf build/ios/iphoneos/Runner.app
-            cp -r "$APP_PATH" build/ios/iphoneos/Runner.app
+          cd build/ios/iphoneos
+          rm -rf Payload Ketion.ipa
+          mkdir -p Payload
+
+          # Preserve symlinks and framework layouts when staging Runner.app
+          ditto "$REPO_ROOT/$APP_PATH" Payload/Runner.app
+
+          EXT_PATH="Payload/Runner.app/PlugIns/KetionShareExtension.appex"
+          if [ ! -d "$EXT_PATH" ]; then
+            echo "Error: KetionShareExtension.appex is missing from Runner.app/PlugIns"
+            ls -la Payload/Runner.app/PlugIns 2>/dev/null || true
+            exit 1
           fi
 
-          cd build/ios/iphoneos
-          mkdir -p Payload
-          cp -r Runner.app Payload/
-          find Payload/Runner.app -type d -name "*.bundle" -exec codesign --force --sign - {} + 2>/dev/null || true
-          find Payload/Runner.app -type f -name "*.dylib" -exec codesign --force --sign - {} + 2>/dev/null || true
-          find Payload/Runner.app -type d -name "*.framework" -exec codesign --force --sign - {} + 2>/dev/null || true
-          find Payload/Runner.app -type d -name "*.appex" -exec codesign --force --sign - {} + 2>/dev/null || true
-          codesign --force --sign - Payload/Runner.app
+          # Sign inside-out: dylibs & frameworks first, then .appex with entitlements, then Runner.app
+          find Payload/Runner.app -type f -name "*.dylib" -exec codesign --force --sign - {} +
+          find Payload/Runner.app -type d -name "*.framework" -exec codesign --force --sign - {} +
+
+          for appex in Payload/Runner.app/PlugIns/*.appex; do
+            [ -d "$appex" ] || continue
+            codesign --force --sign - \
+              --entitlements "$EXT_ENTITLEMENTS" \
+              --generate-entitlement-der \
+              "$appex"
+          done
+
+          codesign --force --sign - \
+            --entitlements "$RUNNER_ENTITLEMENTS" \
+            --generate-entitlement-der \
+            Payload/Runner.app
+
+          # Verify extension plist resolution and embedded App Group entitlements
+          plutil -p "$EXT_PATH/Info.plist"
+          codesign -d --entitlements - "$EXT_PATH"
           codesign -dv Payload/Runner.app
-          zip -qr Ketion.ipa Payload
+          codesign -d --entitlements - Payload/Runner.app
+
+          if [ "$REPO_ROOT/$APP_PATH" != "$PWD/Runner.app" ]; then
+            rm -rf Runner.app
+            ditto Payload/Runner.app Runner.app
+          fi
+
+          zip -qry Ketion.ipa Payload
           rm -rf Payload
 
       - name: Upload iOS Runner Artifact

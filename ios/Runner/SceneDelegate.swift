@@ -19,6 +19,7 @@ class SceneDelegate: FlutterSceneDelegate {
   }
   private static var appGroupId: String { resolveAppGroupId() }
   private static var pendingShares: [[String: Any]] = []
+  private static let sharesLock = NSLock()
   private static var shareMethodChannel: FlutterMethodChannel?
   private static var isShareChannelReady = false
 
@@ -42,14 +43,55 @@ class SceneDelegate: FlutterSceneDelegate {
   }
 
   override func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
-    // Only forward non-file URLs to Flutter engine so GoRouter does not treat
-    // file paths (e.g. file:///.../inbox/doc.pdf) as in-app navigation routes.
-    let nonFileUrls = URLContexts.filter { !$0.url.isFileURL }
-    if !nonFileUrls.isEmpty {
-      super.scene(scene, openURLContexts: Set(nonFileUrls))
+    // Only forward non-file, non-internal-share URLs to Flutter engine so GoRouter does not
+    // replace an open editor note or treat file paths as routes.
+    let forwardableUrls = URLContexts.filter {
+      !$0.url.isFileURL && !Self.isInternalShareUrl($0.url)
+    }
+    if !forwardableUrls.isEmpty {
+      super.scene(scene, openURLContexts: Set(forwardableUrls))
     }
     setupShareChannelIfNeeded()
     handleIncomingUrls(URLContexts)
+  }
+
+  private static func isInternalShareUrl(_ url: URL) -> Bool {
+    return url.scheme?.lowercased() == "ketion"
+  }
+
+  private static func decodeSharePayloadFromUrl(_ url: URL) -> [[String: Any]] {
+    guard isInternalShareUrl(url),
+          let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+          let rawPayload = components.queryItems?.first(where: { $0.name == "payload" })?.value,
+          !rawPayload.isEmpty else {
+      return []
+    }
+
+    var base64 = rawPayload
+      .replacingOccurrences(of: "-", with: "+")
+      .replacingOccurrences(of: "_", with: "/")
+    let remainder = base64.count % 4
+    if remainder > 0 {
+      base64 += String(repeating: "=", count: 4 - remainder)
+    }
+
+    guard let data = Data(base64Encoded: base64),
+          let json = try? JSONSerialization.jsonObject(with: data, options: []) as? [[String: Any]] else {
+      return []
+    }
+    return json
+  }
+
+  private static func drainAllPendingShares(including extra: [[String: Any]] = []) -> [[String: Any]] {
+    sharesLock.lock()
+    defer { sharesLock.unlock() }
+
+    var shares = pendingShares
+    pendingShares.removeAll()
+    shares.append(contentsOf: readAppGroupPendingShares())
+    clearAppGroupPendingShares()
+    shares.append(contentsOf: extra)
+    return shares
   }
 
   private static func readAppGroupPendingShares() -> [[String: Any]] {
@@ -73,28 +115,27 @@ class SceneDelegate: FlutterSceneDelegate {
   }
 
   private func setupShareChannelIfNeeded() {
-    guard Self.shareMethodChannel == nil else { return }
     guard let controller = window?.rootViewController as? FlutterViewController else { return }
+    Self.configureShareChannel(with: controller)
+  }
 
-    let channel = FlutterMethodChannel(name: Self.shareChannelName, binaryMessenger: controller.binaryMessenger)
-    Self.shareMethodChannel = channel
+  static func configureShareChannel(with controller: FlutterViewController) {
+    guard shareMethodChannel == nil else { return }
+
+    let channel = FlutterMethodChannel(name: shareChannelName, binaryMessenger: controller.binaryMessenger)
+    shareMethodChannel = channel
 
     channel.setMethodCallHandler { (call: FlutterMethodCall, result: @escaping FlutterResult) in
       if call.method == "getPendingShares" {
-        Self.isShareChannelReady = true
-        var shares = Self.pendingShares
-        Self.pendingShares.removeAll()
-        shares.append(contentsOf: Self.readAppGroupPendingShares())
-        Self.clearAppGroupPendingShares()
-        result(shares)
+        isShareChannelReady = true
+        result(drainAllPendingShares())
       } else if call.method == "clearPendingShares" {
-        Self.pendingShares.removeAll()
-        Self.clearAppGroupPendingShares()
+        _ = drainAllPendingShares()
         result(nil)
       } else if call.method == "setActiveNoteId" {
         let args = call.arguments as? [String: Any]
         let noteId = args?["noteId"] as? String
-        let defaults = UserDefaults(suiteName: Self.appGroupId)
+        let defaults = UserDefaults(suiteName: appGroupId)
         if let noteId = noteId, !noteId.isEmpty {
           defaults?.set(noteId, forKey: "last_opened_note_id")
         } else {
@@ -102,7 +143,7 @@ class SceneDelegate: FlutterSceneDelegate {
         }
         result(nil)
       } else if call.method == "getLastOpenedNoteId" {
-        let defaults = UserDefaults(suiteName: Self.appGroupId)
+        let defaults = UserDefaults(suiteName: appGroupId)
         result(defaults?.string(forKey: "last_opened_note_id"))
       } else {
         result(FlutterMethodNotImplemented)
@@ -111,11 +152,22 @@ class SceneDelegate: FlutterSceneDelegate {
   }
 
   private func handleIncomingUrls(_ urlContexts: Set<UIOpenURLContext>) {
-    var receivedItems: [[String: Any]] = []
+    Self.processIncomingUrls(urlContexts.map(\.url))
+  }
 
-    for context in urlContexts {
-      let url = context.url
-      if url.isFileURL {
+  static func shouldForwardUrlToFlutter(_ url: URL) -> Bool {
+    return !url.isFileURL && !isInternalShareUrl(url)
+  }
+
+  static func processIncomingUrls(_ urls: [URL]) {
+    var receivedItems: [[String: Any]] = []
+    var triggeredByShareUrl = false
+
+    for url in urls {
+      if isInternalShareUrl(url) {
+        triggeredByShareUrl = true
+        receivedItems.append(contentsOf: decodeSharePayloadFromUrl(url))
+      } else if url.isFileURL {
         if let item = processIncomingFileUrl(url) {
           receivedItems.append(item)
         }
@@ -128,16 +180,21 @@ class SceneDelegate: FlutterSceneDelegate {
       }
     }
 
-    guard !receivedItems.isEmpty else { return }
+    guard triggeredByShareUrl || !receivedItems.isEmpty else { return }
 
-    if let channel = Self.shareMethodChannel, Self.isShareChannelReady {
-      channel.invokeMethod("onShareReceived", arguments: receivedItems)
-    } else {
-      Self.pendingShares.append(contentsOf: receivedItems)
+    if let channel = shareMethodChannel, isShareChannelReady {
+      let allItems = drainAllPendingShares(including: receivedItems)
+      if !allItems.isEmpty {
+        channel.invokeMethod("onShareReceived", arguments: allItems)
+      }
+    } else if !receivedItems.isEmpty {
+      sharesLock.lock()
+      pendingShares.append(contentsOf: receivedItems)
+      sharesLock.unlock()
     }
   }
 
-  private func processIncomingFileUrl(_ url: URL) -> [String: Any]? {
+  private static func processIncomingFileUrl(_ url: URL) -> [String: Any]? {
     let accessing = url.startAccessingSecurityScopedResource()
     defer {
       if accessing {

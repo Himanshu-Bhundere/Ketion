@@ -413,7 +413,7 @@
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = A10000012D00000100000013 /* Debug.xcconfig */;
 			buildSettings = {
-				APPLICATION_EXTENSION_API_ONLY = YES;
+				APPLICATION_EXTENSION_API_ONLY = NO;
 				CLANG_ENABLE_MODULES = YES;
 				CODE_SIGN_ENTITLEMENTS = KetionShareExtension/KetionShareExtension.entitlements;
 				CODE_SIGN_STYLE = Automatic;
@@ -443,7 +443,7 @@
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = A10000012D00000100000014 /* Release.xcconfig */;
 			buildSettings = {
-				APPLICATION_EXTENSION_API_ONLY = YES;
+				APPLICATION_EXTENSION_API_ONLY = NO;
 				CLANG_ENABLE_MODULES = YES;
 				CODE_SIGN_ENTITLEMENTS = KetionShareExtension/KetionShareExtension.entitlements;
 				CODE_SIGN_STYLE = Automatic;
@@ -474,7 +474,7 @@
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = A10000012D00000100000015 /* Profile.xcconfig */;
 			buildSettings = {
-				APPLICATION_EXTENSION_API_ONLY = YES;
+				APPLICATION_EXTENSION_API_ONLY = NO;
 				CLANG_ENABLE_MODULES = YES;
 				CODE_SIGN_ENTITLEMENTS = KetionShareExtension/KetionShareExtension.entitlements;
 				CODE_SIGN_STYLE = Automatic;

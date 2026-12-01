@@ -21,6 +21,8 @@ class ShareViewController: UIViewController {
     }
     private var activityIndicator: UIActivityIndicatorView!
     private let syncQueue = DispatchQueue(label: "com.example.ketion.share_sync")
+    private var hasStartedProcessing = false
+    private var didCompleteExtension = false
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -35,7 +37,12 @@ class ShareViewController: UIViewController {
             activityIndicator.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             activityIndicator.centerYAnchor.constraint(equalTo: view.centerYAnchor)
         ])
+    }
 
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        guard !hasStartedProcessing else { return }
+        hasStartedProcessing = true
         processIncomingShare()
     }
 
@@ -100,10 +107,16 @@ class ShareViewController: UIViewController {
                 // 3. Explicit File URLs (Files app, third-party document providers)
                 else if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
                     group.enter()
+                    let companionId = provider.registeredTypeIdentifiers.first {
+                        $0 != UTType.fileURL.identifier
+                    }
+                    let companionExt = companionId.flatMap { UTType($0)?.preferredFilenameExtension }
+                    let candidateIds = [UTType.fileURL.identifier] +
+                        provider.registeredTypeIdentifiers.filter { $0 != UTType.fileURL.identifier }
                     loadFileOrDataFromCandidates(
                         provider: provider,
-                        typeIds: [UTType.fileURL.identifier],
-                        fallbackExtension: nil
+                        typeIds: candidateIds,
+                        fallbackExtension: companionExt
                     ) { itemMap in
                         if let itemMap = itemMap {
                             self.syncQueue.sync { extractedItems.append(itemMap) }
@@ -200,6 +213,8 @@ class ShareViewController: UIViewController {
             }
         }
 
+        let hadAnyAttachment = items.contains { !($0.attachments ?? []).isEmpty }
+
         group.notify(queue: .main) { [weak self] in
             guard let self = self else { return }
             let finalItems: [[String: Any]] = self.syncQueue.sync {
@@ -208,8 +223,19 @@ class ShareViewController: UIViewController {
                 }
                 return extractedItems
             }
-            self.savePendingShares(finalItems)
-            self.completeExtension()
+
+            self.cleanupOldSharedFiles()
+            let savedToAppGroup = self.savePendingShares(finalItems)
+            if let launchUrl = self.buildHostLaunchUrl(
+                items: finalItems,
+                savedToAppGroup: savedToAppGroup
+            ) {
+                self.openHostAppAndComplete(with: launchUrl)
+            } else if self.appGroupContainerURL() == nil && hadAnyAttachment {
+                self.presentAppGroupUnavailableAlert()
+            } else {
+                self.completeExtension()
+            }
         }
     }
 
@@ -638,10 +664,33 @@ class ShareViewController: UIViewController {
         }
     }
 
-    private func savePendingShares(_ items: [[String: Any]]) {
-        guard !items.isEmpty,
-              let groupURL = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupId) else {
+    private func appGroupContainerURL() -> URL? {
+        return FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupId)
+    }
+
+    private func cleanupOldSharedFiles(olderThan interval: TimeInterval = 24 * 60 * 60) {
+        guard let groupURL = appGroupContainerURL() else { return }
+        let sharedDir = groupURL.appendingPathComponent("shared_incoming", isDirectory: true)
+        guard let urls = try? FileManager.default.contentsOfDirectory(
+            at: sharedDir,
+            includingPropertiesForKeys: [.contentModificationDateKey],
+            options: [.skipsHiddenFiles]
+        ) else {
             return
+        }
+        let cutoff = Date().addingTimeInterval(-interval)
+        for url in urls {
+            let values = try? url.resourceValues(forKeys: [.contentModificationDateKey])
+            if let modified = values?.contentModificationDate, modified < cutoff {
+                try? FileManager.default.removeItem(at: url)
+            }
+        }
+    }
+
+    @discardableResult
+    private func savePendingShares(_ items: [[String: Any]]) -> Bool {
+        guard !items.isEmpty, let groupURL = appGroupContainerURL() else {
+            return false
         }
 
         let manifestURL = groupURL.appendingPathComponent("pending_shares.json")
@@ -654,12 +703,111 @@ class ShareViewController: UIViewController {
 
         existingList.append(contentsOf: items)
 
-        if let updatedData = try? JSONSerialization.data(withJSONObject: existingList, options: .prettyPrinted) {
-            try? updatedData.write(to: manifestURL, options: .atomic)
+        guard let updatedData = try? JSONSerialization.data(withJSONObject: existingList, options: .prettyPrinted) else {
+            return false
+        }
+        do {
+            try updatedData.write(to: manifestURL, options: .atomic)
+            return true
+        } catch {
+            return false
         }
     }
 
+    private func buildHostLaunchUrl(items: [[String: Any]], savedToAppGroup: Bool) -> URL? {
+        guard !items.isEmpty else { return nil }
+        if savedToAppGroup {
+            return URL(string: "ketion://share")
+        }
+
+        // Fallback when App Group storage is unavailable (e.g. sideloaded without App Groups):
+        // inline link/text items directly in the custom URL scheme payload.
+        let inlineItems = items.filter { item in
+            let type = item["type"] as? String
+            return type == "link" || type == "text"
+        }
+        guard !inlineItems.isEmpty,
+              let jsonData = try? JSONSerialization.data(withJSONObject: inlineItems, options: []) else {
+            return nil
+        }
+
+        let base64Url = jsonData.base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+
+        var components = URLComponents()
+        components.scheme = "ketion"
+        components.host = "share"
+        components.queryItems = [URLQueryItem(name: "payload", value: base64Url)]
+        return components.url
+    }
+
+    private func openHostAppAndComplete(with url: URL) {
+        if openURLUsingResponderChain(url) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+                self?.completeExtension()
+            }
+            return
+        }
+
+        if let context = extensionContext {
+            context.open(url) { [weak self] _ in
+                DispatchQueue.main.async {
+                    self?.completeExtension()
+                }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+                self?.completeExtension()
+            }
+        } else {
+            completeExtension()
+        }
+    }
+
+    @discardableResult
+    private func openURLUsingResponderChain(_ url: URL) -> Bool {
+        var responder: UIResponder? = self
+        let selectorOpenURL = sel_registerName("openURL:")
+
+        while let current = responder {
+            if let application = current as? UIApplication {
+                if #available(iOS 18.0, *) {
+                    application.open(url, options: [:]) { [weak self] _ in
+                        DispatchQueue.main.async {
+                            self?.completeExtension()
+                        }
+                    }
+                    return true
+                } else if application.responds(to: selectorOpenURL) {
+                    _ = application.perform(selectorOpenURL, with: url)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+                        self?.completeExtension()
+                    }
+                    return true
+                }
+            }
+            responder = current.next
+        }
+        return false
+    }
+
+    private func presentAppGroupUnavailableAlert() {
+        activityIndicator.stopAnimating()
+        let alert = UIAlertController(
+            title: "Unable to Share File",
+            message: "Ketion could not access its shared App Group container (\(appGroupId)). Reinstall with App Groups enabled to attach files.",
+            preferredStyle: .alert
+        )
+        alert.addAction(UIAlertAction(title: "OK", style: .default) { [weak self] _ in
+            self?.completeExtension()
+        })
+        present(alert, animated: true)
+    }
+
     private func completeExtension() {
+        guard !didCompleteExtension else { return }
+        didCompleteExtension = true
         extensionContext?.completeRequest(returningItems: [], completionHandler: nil)
     }
 }

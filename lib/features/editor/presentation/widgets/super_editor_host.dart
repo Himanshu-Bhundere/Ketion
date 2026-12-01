@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:io' as io;
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/services.dart';
@@ -176,8 +178,6 @@ class SuperEditorHostState extends ConsumerState<SuperEditorHost> {
           _coordinator;
       ref.read(editorFlushCallbackProvider(widget.pageId).notifier).state =
           flush;
-      ref.read(editorInsertItemCallbackProvider(widget.pageId).notifier).state =
-          insertIncomingItem;
 
       final initialSnapshotMap = <String, BlockSnapshot>{};
       for (final block in blocks) {
@@ -309,6 +309,9 @@ class SuperEditorHostState extends ConsumerState<SuperEditorHost> {
         setState(() {
           _isInitialized = true;
         });
+        ref
+            .read(editorInsertItemCallbackProvider(widget.pageId).notifier)
+            .state = insertIncomingItem;
       }
     } catch (e, stack) {
       debugPrint('Ketion _initEditor crashed: $e\n$stack');
@@ -649,7 +652,14 @@ class SuperEditorHostState extends ConsumerState<SuperEditorHost> {
         : <String, dynamic>{};
 
     if (item.type == IncomingShareType.file) {
-      if (item.localPath == null) return;
+      if (item.localPath == null) {
+        throw StateError('Shared file has no local path: ${item.name}');
+      }
+      if (!kIsWeb && !await io.File(item.localPath!).exists()) {
+        throw StateError(
+          'Shared file not found on disk: ${item.localPath}',
+        );
+      }
       final file = PlatformFile(
         name: item.name,
         path: item.localPath,

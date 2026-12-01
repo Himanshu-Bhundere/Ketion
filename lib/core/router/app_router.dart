@@ -20,7 +20,11 @@ final GoRouter appRouter = GoRouter(
   initialLocation: Routes.home,
   redirect: (context, state) {
     final uriStr = state.uri.toString();
-    if (state.uri.scheme == 'file' || uriStr.startsWith('file:')) {
+    if (state.uri.scheme == 'file' ||
+        uriStr.startsWith('file:') ||
+        state.uri.scheme == 'ketion' ||
+        uriStr.startsWith('ketion:') ||
+        state.uri.path == '/share') {
       return Routes.home;
     }
     if (state.uri.path == Routes.root) {

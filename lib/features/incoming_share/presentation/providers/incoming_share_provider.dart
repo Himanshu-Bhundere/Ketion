@@ -1,5 +1,7 @@
 import 'dart:convert';
+import 'dart:io' as io;
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
@@ -118,19 +120,29 @@ class IncomingShareCoordinator {
         currentNavContext,
         items: items,
         onConfirm: (selectedPageIds) async {
-          await importItemsToPages(
-            items: items,
-            pageIds: selectedPageIds,
-          );
-          if (currentNavContext.mounted) {
-            ScaffoldMessenger.maybeOf(currentNavContext)?.showSnackBar(
-              SnackBar(
-                content: Text(
-                  'Attached ${items.length} item(s) to ${selectedPageIds.length} note(s)',
-                ),
-                duration: const Duration(seconds: 3),
-              ),
+          try {
+            await importItemsToPages(
+              items: items,
+              pageIds: selectedPageIds,
             );
+            if (currentNavContext.mounted) {
+              ScaffoldMessenger.maybeOf(currentNavContext)?.showSnackBar(
+                SnackBar(
+                  content: Text(
+                    'Attached ${items.length} item(s) to ${selectedPageIds.length} note(s)',
+                  ),
+                  duration: const Duration(seconds: 3),
+                ),
+              );
+            }
+          } catch (e) {
+            if (currentNavContext.mounted) {
+              ScaffoldMessenger.maybeOf(currentNavContext)?.showSnackBar(
+                SnackBar(
+                  content: Text('Failed to attach items: $e'),
+                ),
+              );
+            }
           }
         },
         onCreateNewNote: () async {
@@ -187,7 +199,14 @@ class IncomingShareCoordinator {
         final blockId = _uuid.v4();
 
         if (item.type == IncomingShareType.file) {
-          if (item.localPath == null) continue;
+          if (item.localPath == null) {
+            throw StateError('Shared file has no local path: ${item.name}');
+          }
+          if (!kIsWeb && !await io.File(item.localPath!).exists()) {
+            throw StateError(
+              'Shared file not found on disk: ${item.localPath}',
+            );
+          }
 
           final platformFile = PlatformFile(
             name: item.name,
@@ -203,8 +222,9 @@ class IncomingShareCoordinator {
           );
 
           if (attachment == null) {
-            debugPrint('[IncomingShareCoordinator] Failed to save attachment for: ${item.name}');
-            continue;
+            throw StateError(
+              'Failed to save shared attachment: ${item.name}',
+            );
           }
 
           final mimeType = attachment.mimeType.toLowerCase();

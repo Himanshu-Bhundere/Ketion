@@ -3,6 +3,7 @@ import Social
 import MobileCoreServices
 import UniformTypeIdentifiers
 import AVFoundation
+import ObjectiveC
 
 @objc(ShareViewController)
 class ShareViewController: UIViewController {
@@ -768,19 +769,53 @@ class ShareViewController: UIViewController {
     @discardableResult
     private func openURLUsingResponderChain(_ url: URL) -> Bool {
         var responder: UIResponder? = self
-        let selectorOpenURL = sel_registerName("openURL:")
+        let selectorOpenWithOptions = sel_registerName("openURL:options:completionHandler:")
+        let selectorLegacyOpenURL = sel_registerName("openURL:")
 
         while let current = responder {
             if let application = current as? UIApplication {
-                if #available(iOS 18.0, *) {
-                    application.open(url, options: [:]) { [weak self] _ in
+                if application.responds(to: selectorOpenWithOptions),
+                   let method = class_getInstanceMethod(
+                       object_getClass(application),
+                       selectorOpenWithOptions
+                   ) {
+                    let imp = method_getImplementation(method)
+                    typealias OpenURLWithOptionsIMP = @convention(c) (
+                        AnyObject,
+                        Selector,
+                        NSURL,
+                        NSDictionary,
+                        (@convention(block) (Bool) -> Void)?
+                    ) -> Void
+                    let openURLFunc = unsafeBitCast(imp, to: OpenURLWithOptionsIMP.self)
+                    let completion: @convention(block) (Bool) -> Void = { [weak self] success in
                         DispatchQueue.main.async {
-                            self?.completeExtension()
+                            guard let self = self else { return }
+                            if success {
+                                self.completeExtension()
+                            } else if let context = self.extensionContext {
+                                context.open(url) { _ in
+                                    DispatchQueue.main.async {
+                                        self.completeExtension()
+                                    }
+                                }
+                            } else {
+                                self.completeExtension()
+                            }
                         }
                     }
+                    openURLFunc(
+                        application,
+                        selectorOpenWithOptions,
+                        url as NSURL,
+                        NSDictionary(),
+                        completion
+                    )
                     return true
-                } else if application.responds(to: selectorOpenURL) {
-                    _ = application.perform(selectorOpenURL, with: url)
+                }
+
+                if application.responds(to: selectorLegacyOpenURL) {
+                    _ = application.perform(selectorLegacyOpenURL, with: url)
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
                         self?.completeExtension()
                     }

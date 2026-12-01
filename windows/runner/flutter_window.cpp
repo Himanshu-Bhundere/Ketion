@@ -131,7 +131,17 @@ void FlutterWindow::ProcessIncomingArguments(
     }
     if (arg.empty()) continue;
 
-    if (arg.rfind("http://", 0) == 0 || arg.rfind("https://", 0) == 0) {
+    std::string lower_arg = arg;
+    std::transform(lower_arg.begin(), lower_arg.end(), lower_arg.begin(),
+                   [](unsigned char c) {
+                     return static_cast<char>(std::tolower(c));
+                   });
+    if (lower_arg.rfind("ketion://", 0) == 0) {
+      continue;
+    }
+
+    if (lower_arg.rfind("http://", 0) == 0 ||
+        lower_arg.rfind("https://", 0) == 0) {
       flutter::EncodableMap item;
       item[flutter::EncodableValue("type")] = flutter::EncodableValue("link");
       item[flutter::EncodableValue("name")] = flutter::EncodableValue(arg);
@@ -140,7 +150,7 @@ void FlutterWindow::ProcessIncomingArguments(
       continue;
     }
 
-    if (arg.rfind("file://", 0) == 0) {
+    if (lower_arg.rfind("file://", 0) == 0) {
       arg = DecodeFileUriToPath(arg);
     }
 

@@ -63,18 +63,28 @@ class AttachmentStorageService {
     }
 
     final mediaDir = await _attachmentsDir;
-    final originalSize = sourceFile.size;
+    int originalSize = sourceFile.size;
     int? compressedSize;
+    final ext = sourceFile.extension?.toLowerCase() ?? '';
+    final isImage = ['jpg', 'jpeg', 'png', 'webp'].contains(ext);
+
     Uint8List? fileBytes = sourceFile.bytes;
-    if (fileBytes == null && sourceFile.path != null) {
+    if (fileBytes == null) {
+      if (sourceFile.path == null) {
+        throw StateError('Cannot save attachment: neither path nor bytes available.');
+      }
       final srcFile = io.File(sourceFile.path!);
-      if (await srcFile.exists()) {
+      if (!await srcFile.exists()) {
+        throw StateError('Source attachment file does not exist: ${sourceFile.path}');
+      }
+      if (originalSize <= 0) {
+        originalSize = await srcFile.length();
+      }
+      // Decode/buffer bytes only when image resizing or thumbnailing requires them.
+      if (isImage && (compressImage || generateThumbnail)) {
         fileBytes = await srcFile.readAsBytes();
       }
     }
-
-    final ext = sourceFile.extension?.toLowerCase() ?? '';
-    final isImage = ['jpg', 'jpeg', 'png', 'webp'].contains(ext);
 
     // Optional image resizing and JPEG compression if image exceeds standard bounds
     if (compressImage && isImage && fileBytes != null) {
@@ -132,7 +142,7 @@ class AttachmentStorageService {
     }
 
     String? thumbnailRelativePath;
-    if (generateThumbnail) {
+    if (generateThumbnail && isImage) {
       final thumbFileName = '${hash}_thumb.jpg';
       thumbnailRelativePath =
           p.join(prefix, thumbFileName).replaceAll('\\', '/');

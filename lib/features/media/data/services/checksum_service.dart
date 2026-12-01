@@ -8,16 +8,20 @@ import 'dart:io' as io;
 class ChecksumService {
   /// Calculates the SHA-256 checksum of a file's contents.
   Future<String> calculateSha256(PlatformFile file) async {
-    List<int> bytes;
     if (kIsWeb) {
       if (file.bytes == null) {
         throw UnsupportedError('File bytes are not available on web');
       }
-      bytes = file.bytes!;
-    } else {
-      bytes = await io.File(file.path!).readAsBytes();
+      final digest = sha256.convert(file.bytes!);
+      return digest.toString();
     }
-    final digest = sha256.convert(bytes);
+    if (file.path == null) {
+      if (file.bytes != null) {
+        return calculateSha256FromBytes(file.bytes!);
+      }
+      throw ArgumentError('File path and bytes are both null');
+    }
+    final digest = await sha256.bind(io.File(file.path!).openRead()).first;
     return digest.toString();
   }
 

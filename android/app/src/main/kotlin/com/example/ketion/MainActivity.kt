@@ -309,6 +309,8 @@ class MainActivity: FlutterActivity() {
                         )
                     } else if (scheme == "content" || scheme == "file") {
                         urisToProcess.add(dataUri)
+                    } else if (scheme == "ketion") {
+                        // Internal custom scheme trigger handled without creating an attachment item.
                     }
                 }
             } else if (action == Intent.ACTION_SEND) {
@@ -401,13 +403,15 @@ class MainActivity: FlutterActivity() {
                         android.provider.OpenableColumns.SIZE
                     )
                     contentResolver.query(uri, projection, null, null, null)?.use { cursor ->
-                        val nameIndex = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
-                        val sizeIndex = cursor.getColumnIndex(android.provider.OpenableColumns.SIZE)
-                        if (nameIndex != -1 && cursor.moveToFirst()) {
-                            name = cursor.getString(nameIndex)
-                        }
-                        if (sizeIndex != -1 && !cursor.isNull(sizeIndex)) {
-                            size = cursor.getLong(sizeIndex)
+                        if (cursor.moveToFirst()) {
+                            val nameIndex = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                            val sizeIndex = cursor.getColumnIndex(android.provider.OpenableColumns.SIZE)
+                            if (nameIndex != -1 && !cursor.isNull(nameIndex)) {
+                                name = cursor.getString(nameIndex)
+                            }
+                            if (sizeIndex != -1 && !cursor.isNull(sizeIndex)) {
+                                size = cursor.getLong(sizeIndex)
+                            }
                         }
                     }
                 } catch (queryEx: Exception) {

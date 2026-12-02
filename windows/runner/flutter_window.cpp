@@ -126,6 +126,12 @@ void FlutterWindow::ProcessIncomingArguments(
     }
 
     std::string arg = raw_arg;
+    while (!arg.empty() && std::isspace(static_cast<unsigned char>(arg.front()))) {
+      arg.erase(arg.begin());
+    }
+    while (!arg.empty() && std::isspace(static_cast<unsigned char>(arg.back()))) {
+      arg.pop_back();
+    }
     if (arg.size() >= 2 && arg.front() == '"' && arg.back() == '"') {
       arg = arg.substr(1, arg.size() - 2);
     }
@@ -136,7 +142,7 @@ void FlutterWindow::ProcessIncomingArguments(
                    [](unsigned char c) {
                      return static_cast<char>(std::tolower(c));
                    });
-    if (lower_arg.rfind("ketion://", 0) == 0) {
+    if (lower_arg.rfind("ketion:", 0) == 0) {
       continue;
     }
 

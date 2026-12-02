@@ -7,21 +7,24 @@ import ObjectiveC
 
 @objc(ShareViewController)
 class ShareViewController: UIViewController {
+    private static let maxInlineFileTotalBytes: Int64 = 256 * 1024
+    private static let maxPasteboardTotalBytes: Int64 = 40 * 1024 * 1024
+    private static let pasteboardTokenType = "com.example.ketion.share.token"
+    private static let pasteboardManifestType = "com.example.ketion.share.manifest"
+    private static let pasteboardFileTypePrefix = "com.example.ketion.share.file."
+
     private var appGroupId: String {
-        if let altGroups = Bundle.main.object(forInfoDictionaryKey: "ALTAppGroups") as? [String],
-           let firstGroup = altGroups.first,
-           !firstGroup.isEmpty {
-            return firstGroup
+        let candidates = resolveAppGroupIds()
+        for candidate in candidates {
+            if FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: candidate) != nil {
+                return candidate
+            }
         }
-        if let configuredGroup = Bundle.main.object(forInfoDictionaryKey: "AppGroupId") as? String,
-           !configuredGroup.isEmpty,
-           !configuredGroup.contains("$(") {
-            return configuredGroup
-        }
-        return "group.com.example.ketion"
+        return candidates.first ?? "group.com.example.ketion"
     }
     private var activityIndicator: UIActivityIndicatorView!
     private let syncQueue = DispatchQueue(label: "com.example.ketion.share_sync")
+    private var stagedTempFileURLs: [URL] = []
     private var hasStartedProcessing = false
     private var didCompleteExtension = false
 
@@ -227,13 +230,18 @@ class ShareViewController: UIViewController {
 
             self.cleanupOldSharedFiles()
             let savedToAppGroup = self.savePendingShares(finalItems)
-            if let launchUrl = self.buildHostLaunchUrl(
-                items: finalItems,
-                savedToAppGroup: savedToAppGroup
-            ) {
+            if savedToAppGroup, let launchUrl = URL(string: "ketion://share") {
                 self.openHostAppAndComplete(with: launchUrl)
-            } else if self.appGroupContainerURL() == nil && hadAnyAttachment {
-                self.presentAppGroupUnavailableAlert()
+                return
+            }
+
+            let fallbackResult = self.prepareFallbackLaunchUrl(for: finalItems)
+            if let launchUrl = fallbackResult.url {
+                self.openHostAppAndComplete(with: launchUrl)
+            } else if let oversizedBytes = fallbackResult.oversizedBytes {
+                self.presentTransferLimitAlert(totalBytes: oversizedBytes)
+            } else if hadAnyAttachment {
+                self.presentUnreadableAttachmentAlert()
             } else {
                 self.completeExtension()
             }
@@ -600,12 +608,8 @@ class ShareViewController: UIViewController {
             }
         }
 
-        guard let groupURL = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupId) else {
-            return nil
-        }
-
-        let sharedDir = groupURL.appendingPathComponent("shared_incoming", isDirectory: true)
-        try? FileManager.default.createDirectory(at: sharedDir, withIntermediateDirectories: true, attributes: nil)
+        let staging = stagingDirectoryURL()
+        try? FileManager.default.createDirectory(at: staging.directory, withIntermediateDirectories: true, attributes: nil)
 
         var fileName = (url.lastPathComponent as NSString).lastPathComponent
         let resolvedExt = typeId.flatMap { UTType($0)?.preferredFilenameExtension } ?? fallbackExtension
@@ -615,13 +619,16 @@ class ShareViewController: UIViewController {
             fileName = "\(fileName).\(ext)"
         }
         let uniquePrefix = "\(Int(Date().timeIntervalSince1970))_\(UUID().uuidString.prefix(8))"
-        let destURL = sharedDir.appendingPathComponent("\(uniquePrefix)_\(fileName)")
+        let destURL = staging.directory.appendingPathComponent("\(uniquePrefix)_\(fileName)")
 
         do {
             if FileManager.default.fileExists(atPath: destURL.path) {
                 try FileManager.default.removeItem(at: destURL)
             }
             try FileManager.default.copyItem(at: url, to: destURL)
+            if staging.isTemporary {
+                syncQueue.sync { stagedTempFileURLs.append(destURL) }
+            }
 
             let attributes = try? FileManager.default.attributesOfItem(atPath: destURL.path)
             let fileSize = attributes?[.size] as? Int64 ?? 0
@@ -639,20 +646,19 @@ class ShareViewController: UIViewController {
     }
 
     private func writeDataToAppGroup(_ data: Data, typeId: String, fallbackExtension: String?) -> [String: Any]? {
-        guard let groupURL = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupId) else {
-            return nil
-        }
-
-        let sharedDir = groupURL.appendingPathComponent("shared_incoming", isDirectory: true)
-        try? FileManager.default.createDirectory(at: sharedDir, withIntermediateDirectories: true, attributes: nil)
+        let staging = stagingDirectoryURL()
+        try? FileManager.default.createDirectory(at: staging.directory, withIntermediateDirectories: true, attributes: nil)
 
         let ext = UTType(typeId)?.preferredFilenameExtension ?? fallbackExtension ?? "bin"
         let fileName = "shared_item.\(ext)"
         let uniquePrefix = "\(Int(Date().timeIntervalSince1970))_\(UUID().uuidString.prefix(8))"
-        let destURL = sharedDir.appendingPathComponent("\(uniquePrefix)_\(fileName)")
+        let destURL = staging.directory.appendingPathComponent("\(uniquePrefix)_\(fileName)")
 
         do {
             try data.write(to: destURL, options: .atomic)
+            if staging.isTemporary {
+                syncQueue.sync { stagedTempFileURLs.append(destURL) }
+            }
             return [
                 "type": "file",
                 "name": fileName,
@@ -665,15 +671,102 @@ class ShareViewController: UIViewController {
         }
     }
 
+    private func resolveAppGroupIds() -> [String] {
+        var candidates: [String] = []
+
+        func appendUnique(_ value: String?) {
+            guard let raw = value?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !raw.isEmpty,
+                  !raw.contains("$("),
+                  !candidates.contains(raw) else {
+                return
+            }
+            candidates.append(raw)
+        }
+
+        func collect(fromInfoDictionary dict: [String: Any]?) {
+            guard let dict = dict else { return }
+            if let altGroups = dict["ALTAppGroups"] as? [String] {
+                altGroups.forEach { appendUnique($0) }
+            }
+            appendUnique(dict["AppGroupId"] as? String)
+        }
+
+        var bundles: [Bundle] = [Bundle.main]
+        let hostURL = Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent()
+        if hostURL.pathExtension == "app", let hostBundle = Bundle(url: hostURL) {
+            bundles.append(hostBundle)
+        }
+
+        for bundle in bundles {
+            if let provisionURL = bundle.url(forResource: "embedded", withExtension: "mobileprovision"),
+               let data = try? Data(contentsOf: provisionURL),
+               let startRange = data.range(of: Data("<?xml".utf8)),
+               let endRange = data.range(of: Data("</plist>".utf8)),
+               startRange.lowerBound < endRange.upperBound {
+                let plistData = data[startRange.lowerBound..<endRange.upperBound]
+                if let plist = try? PropertyListSerialization.propertyList(
+                    from: plistData,
+                    options: [],
+                    format: nil
+                ) as? [String: Any],
+                   let entitlements = plist["Entitlements"] as? [String: Any],
+                   let groups = entitlements["com.apple.security.application-groups"] as? [String] {
+                    groups.forEach { appendUnique($0) }
+                }
+            }
+        }
+
+        for bundle in bundles {
+            collect(fromInfoDictionary: bundle.infoDictionary)
+        }
+
+        if let mainId = Bundle.main.bundleIdentifier, !mainId.isEmpty {
+            let hostId = mainId.hasSuffix(".KetionShareExtension")
+                ? String(mainId.dropLast(".KetionShareExtension".count))
+                : mainId
+            appendUnique("group.\(hostId)")
+        }
+
+        appendUnique("group.com.example.ketion")
+        return candidates
+    }
+
     private func appGroupContainerURL() -> URL? {
-        return FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupId)
+        for candidate in resolveAppGroupIds() {
+            if let url = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: candidate) {
+                return url
+            }
+        }
+        return nil
+    }
+
+    private func stagingDirectoryURL() -> (directory: URL, isTemporary: Bool) {
+        if let groupURL = appGroupContainerURL() {
+            return (groupURL.appendingPathComponent("shared_incoming", isDirectory: true), false)
+        }
+        return (
+            FileManager.default.temporaryDirectory.appendingPathComponent("ketion_share_staging", isDirectory: true),
+            true
+        )
     }
 
     private func cleanupOldSharedFiles(olderThan interval: TimeInterval = 24 * 60 * 60) {
-        guard let groupURL = appGroupContainerURL() else { return }
-        let sharedDir = groupURL.appendingPathComponent("shared_incoming", isDirectory: true)
+        if let groupURL = appGroupContainerURL() {
+            cleanupDirectory(
+                groupURL.appendingPathComponent("shared_incoming", isDirectory: true),
+                olderThan: interval
+            )
+        }
+        cleanupDirectory(
+            FileManager.default.temporaryDirectory.appendingPathComponent("ketion_share_staging", isDirectory: true),
+            olderThan: 60 * 60
+        )
+    }
+
+    private func cleanupDirectory(_ directory: URL, olderThan interval: TimeInterval) {
         guard let urls = try? FileManager.default.contentsOfDirectory(
-            at: sharedDir,
+            at: directory,
             includingPropertiesForKeys: [.contentModificationDateKey],
             options: [.skipsHiddenFiles]
         ) else {
@@ -715,23 +808,104 @@ class ShareViewController: UIViewController {
         }
     }
 
-    private func buildHostLaunchUrl(items: [[String: Any]], savedToAppGroup: Bool) -> URL? {
-        guard !items.isEmpty else { return nil }
-        if savedToAppGroup {
-            return URL(string: "ketion://share")
+    private func prepareFallbackLaunchUrl(
+        for rawItems: [[String: Any]]
+    ) -> (url: URL?, oversizedBytes: Int64?) {
+        guard !rawItems.isEmpty else { return (nil, nil) }
+
+        let items = shrinkOversizedImagesIfNeeded(rawItems)
+        var totalFileBytes: Int64 = 0
+        var hasFiles = false
+
+        for item in items where (item["type"] as? String) == "file" {
+            hasFiles = true
+            if let localPath = item["localPath"] as? String,
+               let attrs = try? FileManager.default.attributesOfItem(atPath: localPath),
+               let size = attrs[.size] as? Int64 {
+                totalFileBytes += size
+            } else if let reportedSize = item["size"] as? Int64 {
+                totalFileBytes += reportedSize
+            }
         }
 
-        // Fallback when App Group storage is unavailable (e.g. sideloaded without App Groups):
-        // inline link/text items directly in the custom URL scheme payload.
-        let inlineItems = items.filter { item in
-            let type = item["type"] as? String
-            return type == "link" || type == "text"
+        if !hasFiles || totalFileBytes <= Self.maxInlineFileTotalBytes {
+            if let inlineUrl = buildInlinePayloadUrl(for: items) {
+                return (inlineUrl, nil)
+            }
         }
-        guard !inlineItems.isEmpty,
-              let jsonData = try? JSONSerialization.data(withJSONObject: inlineItems, options: []) else {
+
+        if totalFileBytes > Self.maxPasteboardTotalBytes {
+            return (nil, totalFileBytes)
+        }
+
+        return (stageItemsToPasteboard(items), nil)
+    }
+
+    private func shrinkOversizedImagesIfNeeded(_ items: [[String: Any]]) -> [[String: Any]] {
+        return items.map { item in
+            guard (item["type"] as? String) == "file",
+                  let localPath = item["localPath"] as? String,
+                  let mimeType = item["mimeType"] as? String,
+                  mimeType.lowercased().hasPrefix("image/"),
+                  let attrs = try? FileManager.default.attributesOfItem(atPath: localPath),
+                  let fileSize = attrs[.size] as? Int64,
+                  fileSize > Self.maxPasteboardTotalBytes,
+                  let image = UIImage(contentsOfFile: localPath),
+                  let jpegData = image.jpegData(compressionQuality: 0.85),
+                  Int64(jpegData.count) <= Self.maxPasteboardTotalBytes else {
+                return item
+            }
+
+            let sourceURL = URL(fileURLWithPath: localPath)
+            let baseName = (sourceURL.lastPathComponent as NSString).deletingPathExtension
+            let destURL = sourceURL.deletingLastPathComponent().appendingPathComponent("\(baseName).jpg")
+            do {
+                try jpegData.write(to: destURL, options: .atomic)
+                if destURL != sourceURL {
+                    try? FileManager.default.removeItem(at: sourceURL)
+                    syncQueue.sync { stagedTempFileURLs.append(destURL) }
+                }
+                var updated = item
+                let rawName = (item["name"] as? String) ?? "shared_image.jpg"
+                let baseDisplay = (rawName as NSString).deletingPathExtension
+                updated["name"] = baseDisplay.isEmpty ? "shared_image.jpg" : "\(baseDisplay).jpg"
+                updated["localPath"] = destURL.path
+                updated["mimeType"] = "image/jpeg"
+                updated["size"] = Int64(jpegData.count)
+                return updated
+            } catch {
+                return item
+            }
+        }
+    }
+
+    private func buildInlinePayloadUrl(for items: [[String: Any]]) -> URL? {
+        var payloadItems: [[String: Any]] = []
+        for item in items {
+            if (item["type"] as? String) == "file" {
+                guard let localPath = item["localPath"] as? String,
+                      let fileData = try? Data(contentsOf: URL(fileURLWithPath: localPath)) else {
+                    return nil
+                }
+                var encodedItem: [String: Any] = [
+                    "type": "file",
+                    "name": (item["name"] as? String) ?? "shared_file.bin",
+                    "mimeType": (item["mimeType"] as? String) ?? "application/octet-stream",
+                    "size": Int64(fileData.count),
+                    "base64Data": fileData.base64EncodedString()
+                ]
+                if let size = item["size"] as? Int64, size > 0 {
+                    encodedItem["size"] = size
+                }
+                payloadItems.append(encodedItem)
+            } else {
+                payloadItems.append(item)
+            }
+        }
+
+        guard let jsonData = try? JSONSerialization.data(withJSONObject: payloadItems, options: []) else {
             return nil
         }
-
         let base64Url = jsonData.base64EncodedString()
             .replacingOccurrences(of: "+", with: "-")
             .replacingOccurrences(of: "/", with: "_")
@@ -741,6 +915,66 @@ class ShareViewController: UIViewController {
         components.scheme = "ketion"
         components.host = "share"
         components.queryItems = [URLQueryItem(name: "payload", value: base64Url)]
+        return components.url
+    }
+
+    private func stageItemsToPasteboard(_ items: [[String: Any]]) -> URL? {
+        var manifestItems: [[String: Any]] = []
+        var pasteboardDict: [String: Any] = [:]
+        var fileIndex = 0
+        var stagedAny = false
+
+        for item in items {
+            if (item["type"] as? String) == "file" {
+                guard let localPath = item["localPath"] as? String else { continue }
+                let loaded: Bool = autoreleasepool {
+                    guard let fileData = try? Data(
+                        contentsOf: URL(fileURLWithPath: localPath),
+                        options: .mappedIfSafe
+                    ) else {
+                        return false
+                    }
+                    let key = "\(Self.pasteboardFileTypePrefix)\(fileIndex)"
+                    fileIndex += 1
+                    pasteboardDict[key] = fileData
+                    manifestItems.append([
+                        "type": "file",
+                        "name": (item["name"] as? String) ?? "shared_file.bin",
+                        "mimeType": (item["mimeType"] as? String) ?? "application/octet-stream",
+                        "size": Int64(fileData.count),
+                        "pasteboardFileKey": key
+                    ])
+                    stagedAny = true
+                    return true
+                }
+                if !loaded { return nil }
+            } else {
+                manifestItems.append(item)
+                stagedAny = true
+            }
+        }
+
+        guard stagedAny,
+              let manifestData = try? JSONSerialization.data(withJSONObject: manifestItems, options: []) else {
+            return nil
+        }
+
+        let token = UUID().uuidString
+        pasteboardDict[Self.pasteboardTokenType] = Data(token.utf8)
+        pasteboardDict[Self.pasteboardManifestType] = manifestData
+
+        UIPasteboard.general.setItems(
+            [pasteboardDict],
+            options: [.expirationDate: Date().addingTimeInterval(300)]
+        )
+
+        var components = URLComponents()
+        components.scheme = "ketion"
+        components.host = "share"
+        components.queryItems = [
+            URLQueryItem(name: "source", value: "pasteboard"),
+            URLQueryItem(name: "token", value: token)
+        ]
         return components.url
     }
 
@@ -827,11 +1061,26 @@ class ShareViewController: UIViewController {
         return false
     }
 
-    private func presentAppGroupUnavailableAlert() {
+    private func presentTransferLimitAlert(totalBytes: Int64) {
+        activityIndicator.stopAnimating()
+        let totalMB = String(format: "%.1f", Double(totalBytes) / (1024.0 * 1024.0))
+        let limitMB = Self.maxPasteboardTotalBytes / (1024 * 1024)
+        let alert = UIAlertController(
+            title: "File Too Large Without App Groups",
+            message: "This selection (\(totalMB) MB) exceeds the \(limitMB) MB transfer limit when App Groups are unavailable (\(appGroupId)). Reinstall with App Groups enabled for larger files.",
+            preferredStyle: .alert
+        )
+        alert.addAction(UIAlertAction(title: "OK", style: .default) { [weak self] _ in
+            self?.completeExtension()
+        })
+        present(alert, animated: true)
+    }
+
+    private func presentUnreadableAttachmentAlert() {
         activityIndicator.stopAnimating()
         let alert = UIAlertController(
             title: "Unable to Share File",
-            message: "Ketion could not access its shared App Group container (\(appGroupId)). Reinstall with App Groups enabled to attach files.",
+            message: "Ketion could not read the selected item. If it is stored in iCloud or another provider, download it first and try again.",
             preferredStyle: .alert
         )
         alert.addAction(UIAlertAction(title: "OK", style: .default) { [weak self] _ in
@@ -843,6 +1092,14 @@ class ShareViewController: UIViewController {
     private func completeExtension() {
         guard !didCompleteExtension else { return }
         didCompleteExtension = true
+        let tempURLs = syncQueue.sync { () -> [URL] in
+            let urls = stagedTempFileURLs
+            stagedTempFileURLs.removeAll()
+            return urls
+        }
+        for tempURL in tempURLs {
+            try? FileManager.default.removeItem(at: tempURL)
+        }
         extensionContext?.completeRequest(returningItems: [], completionHandler: nil)
     }
 }

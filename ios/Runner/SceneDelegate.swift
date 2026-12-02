@@ -4,21 +4,106 @@ import UniformTypeIdentifiers
 
 class SceneDelegate: FlutterSceneDelegate {
   private static let shareChannelName = "com.example.ketion/share_target"
-  static func resolveAppGroupId() -> String {
-    if let altGroups = Bundle.main.object(forInfoDictionaryKey: "ALTAppGroups") as? [String],
-       let firstGroup = altGroups.first,
-       !firstGroup.isEmpty {
-      return firstGroup
+  private static let pasteboardTokenType = "com.example.ketion.share.token"
+  private static let pasteboardManifestType = "com.example.ketion.share.manifest"
+
+  static func resolveAppGroupIds() -> [String] {
+    var candidates: [String] = []
+
+    func appendUnique(_ value: String?) {
+      guard let raw = value?.trimmingCharacters(in: .whitespacesAndNewlines),
+            !raw.isEmpty,
+            !raw.contains("$("),
+            !candidates.contains(raw) else {
+        return
+      }
+      candidates.append(raw)
     }
-    if let configuredGroup = Bundle.main.object(forInfoDictionaryKey: "AppGroupId") as? String,
-       !configuredGroup.isEmpty,
-       !configuredGroup.contains("$(") {
-      return configuredGroup
+
+    func collect(fromInfoDictionary dict: [String: Any]?) {
+      guard let dict = dict else { return }
+      if let altGroups = dict["ALTAppGroups"] as? [String] {
+        altGroups.forEach { appendUnique($0) }
+      }
+      appendUnique(dict["AppGroupId"] as? String)
     }
-    return "group.com.example.ketion"
+
+    var bundles: [Bundle] = [Bundle.main]
+    let mainURL = Bundle.main.bundleURL
+    if mainURL.pathExtension == "appex" {
+      let hostURL = mainURL.deletingLastPathComponent().deletingLastPathComponent()
+      if hostURL.pathExtension == "app", let hostBundle = Bundle(url: hostURL) {
+        bundles.append(hostBundle)
+      }
+    }
+
+    // 1. Entitlements from installed provisioning profile (covers rewritten group IDs / Team prefixes).
+    for bundle in bundles {
+      if let groups = extractAppGroupsFromProvisioningProfile(in: bundle) {
+        groups.forEach { appendUnique($0) }
+      }
+    }
+
+    // 2. Info.plist metadata (AltStore / SideStore ALTAppGroups and AppGroupId).
+    for bundle in bundles {
+      collect(fromInfoDictionary: bundle.infoDictionary)
+    }
+
+    // 3. Derived group.<hostBundleIdentifier> if a signer rewrote bundle identifiers.
+    if let mainId = Bundle.main.bundleIdentifier, !mainId.isEmpty {
+      let hostId = mainId.hasSuffix(".KetionShareExtension")
+        ? String(mainId.dropLast(".KetionShareExtension".count))
+        : mainId
+      appendUnique("group.\(hostId)")
+    }
+
+    appendUnique("group.com.example.ketion")
+    return candidates
   }
+
+  private static func extractAppGroupsFromProvisioningProfile(in bundle: Bundle) -> [String]? {
+    guard let provisionURL = bundle.url(forResource: "embedded", withExtension: "mobileprovision"),
+          let data = try? Data(contentsOf: provisionURL),
+          let startRange = data.range(of: Data("<?xml".utf8)),
+          let endRange = data.range(of: Data("</plist>".utf8)),
+          startRange.lowerBound < endRange.upperBound else {
+      return nil
+    }
+    let plistData = data[startRange.lowerBound..<endRange.upperBound]
+    guard let plist = try? PropertyListSerialization.propertyList(
+            from: plistData,
+            options: [],
+            format: nil
+          ) as? [String: Any],
+          let entitlements = plist["Entitlements"] as? [String: Any],
+          let groups = entitlements["com.apple.security.application-groups"] as? [String] else {
+      return nil
+    }
+    return groups
+  }
+
+  static func resolveAppGroupId() -> String {
+    let candidates = resolveAppGroupIds()
+    for candidate in candidates {
+      if FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: candidate) != nil {
+        return candidate
+      }
+    }
+    return candidates.first ?? "group.com.example.ketion"
+  }
+
+  private static func resolveAppGroupContainerURL() -> URL? {
+    for candidate in resolveAppGroupIds() {
+      if let url = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: candidate) {
+        return url
+      }
+    }
+    return nil
+  }
+
   private static var appGroupId: String { resolveAppGroupId() }
   private static var pendingShares: [[String: Any]] = []
+  private static var pendingPasteboardTokens: [String] = []
   private static let sharesLock = NSLock()
   private static var shareMethodChannel: FlutterMethodChannel?
   private static var isShareChannelReady = false
@@ -40,6 +125,7 @@ class SceneDelegate: FlutterSceneDelegate {
   override func sceneDidBecomeActive(_ scene: UIScene) {
     super.sceneDidBecomeActive(scene)
     setupShareChannelIfNeeded()
+    Self.consumePendingPasteboardTokensIfReady(presenter: window?.rootViewController)
   }
 
   override func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
@@ -79,7 +165,102 @@ class SceneDelegate: FlutterSceneDelegate {
           let json = try? JSONSerialization.jsonObject(with: data, options: []) as? [[String: Any]] else {
       return []
     }
-    return json
+
+    return materializeTransferredItems(json)
+  }
+
+  private static func materializeTransferredItems(_ items: [[String: Any]]) -> [[String: Any]] {
+    var materialized: [[String: Any]] = []
+    for item in items {
+      let type = item["type"] as? String
+      if type == "file",
+         let base64Str = item["base64Data"] as? String,
+         let fileData = Data(base64Encoded: base64Str) {
+        let name = (item["name"] as? String) ?? "shared_file.bin"
+        let mimeType = (item["mimeType"] as? String) ?? "application/octet-stream"
+        if let saved = persistIncomingFileData(fileData, fileName: name, mimeType: mimeType) {
+          materialized.append(saved)
+        }
+      } else {
+        materialized.append(item)
+      }
+    }
+    return materialized
+  }
+
+  private static func incomingCacheDirectory() -> URL? {
+    let fileManager = FileManager.default
+    guard let cacheDir = fileManager.urls(for: .cachesDirectory, in: .userDomainMask).first else {
+      return nil
+    }
+    let incomingDir = cacheDir.appendingPathComponent("shared_incoming", isDirectory: true)
+    try? fileManager.createDirectory(at: incomingDir, withIntermediateDirectories: true)
+    return incomingDir
+  }
+
+  private static func cleanupOldIncomingCache(olderThan interval: TimeInterval = 24 * 60 * 60) {
+    guard let incomingDir = incomingCacheDirectory(),
+          let urls = try? FileManager.default.contentsOfDirectory(
+            at: incomingDir,
+            includingPropertiesForKeys: [.contentModificationDateKey],
+            options: [.skipsHiddenFiles]
+          ) else {
+      return
+    }
+    let cutoff = Date().addingTimeInterval(-interval)
+    for url in urls {
+      let values = try? url.resourceValues(forKeys: [.contentModificationDateKey])
+      if let modified = values?.contentModificationDate, modified < cutoff {
+        try? FileManager.default.removeItem(at: url)
+      }
+    }
+  }
+
+  private static func sanitizeFileName(_ rawName: String, fallbackMimeType: String) -> String {
+    var fileName = (rawName as NSString).lastPathComponent.trimmingCharacters(in: .whitespacesAndNewlines)
+    if fileName.isEmpty || fileName == "/" {
+      fileName = "shared_file"
+    }
+    if (fileName as NSString).pathExtension.isEmpty {
+      if #available(iOS 14.0, *),
+         let uti = UTType(mimeType: fallbackMimeType),
+         let ext = uti.preferredFilenameExtension,
+         !ext.isEmpty {
+        fileName = "\(fileName).\(ext)"
+      } else if fallbackMimeType == "image/jpeg" {
+        fileName = "\(fileName).jpg"
+      } else if fallbackMimeType == "video/mp4" {
+        fileName = "\(fileName).mp4"
+      } else if fallbackMimeType == "application/pdf" {
+        fileName = "\(fileName).pdf"
+      }
+    }
+    return fileName
+  }
+
+  private static func persistIncomingFileData(
+    _ data: Data,
+    fileName rawName: String,
+    mimeType: String
+  ) -> [String: Any]? {
+    cleanupOldIncomingCache()
+    guard let incomingDir = incomingCacheDirectory() else { return nil }
+    let fileName = sanitizeFileName(rawName, fallbackMimeType: mimeType)
+    let destUrl = incomingDir.appendingPathComponent(
+      "\(Int(Date().timeIntervalSince1970))_\(UUID().uuidString.prefix(8))_\(fileName)"
+    )
+    do {
+      try data.write(to: destUrl, options: .atomic)
+      return [
+        "type": "file",
+        "name": fileName,
+        "localPath": destUrl.path,
+        "mimeType": mimeType,
+        "size": Int64(data.count)
+      ]
+    } catch {
+      return nil
+    }
   }
 
   private static func drainAllPendingShares(including extra: [[String: Any]] = []) -> [[String: Any]] {
@@ -95,7 +276,7 @@ class SceneDelegate: FlutterSceneDelegate {
   }
 
   private static func readAppGroupPendingShares() -> [[String: Any]] {
-    guard let groupURL = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupId) else {
+    guard let groupURL = resolveAppGroupContainerURL() else {
       return []
     }
     let manifestURL = groupURL.appendingPathComponent("pending_shares.json")
@@ -107,7 +288,7 @@ class SceneDelegate: FlutterSceneDelegate {
   }
 
   private static func clearAppGroupPendingShares() {
-    guard let groupURL = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupId) else {
+    guard let groupURL = resolveAppGroupContainerURL() else {
       return
     }
     let manifestURL = groupURL.appendingPathComponent("pending_shares.json")
@@ -128,8 +309,13 @@ class SceneDelegate: FlutterSceneDelegate {
     channel.setMethodCallHandler { (call: FlutterMethodCall, result: @escaping FlutterResult) in
       if call.method == "getPendingShares" {
         isShareChannelReady = true
-        result(drainAllPendingShares())
+        let pasteboardItems = consumePendingPasteboardTokensSync(
+          onlyIfActive: true,
+          presenter: nil
+        )
+        result(drainAllPendingShares(including: pasteboardItems))
       } else if call.method == "clearPendingShares" {
+        _ = consumePendingPasteboardTokensSync(onlyIfActive: true, presenter: nil)
         _ = drainAllPendingShares()
         result(nil)
       } else if call.method == "setActiveNoteId" {
@@ -161,11 +347,15 @@ class SceneDelegate: FlutterSceneDelegate {
 
   static func processIncomingUrls(_ urls: [URL]) {
     var receivedItems: [[String: Any]] = []
+    var pasteboardTokens: [String] = []
     var triggeredByShareUrl = false
 
     for url in urls {
       if isInternalShareUrl(url) {
         triggeredByShareUrl = true
+        if let token = pasteboardTokenFromUrl(url) {
+          pasteboardTokens.append(token)
+        }
         receivedItems.append(contentsOf: decodeSharePayloadFromUrl(url))
       } else if url.isFileURL {
         if let item = processIncomingFileUrl(url) {
@@ -178,6 +368,16 @@ class SceneDelegate: FlutterSceneDelegate {
           "url": url.absoluteString,
         ])
       }
+    }
+
+    if !pasteboardTokens.isEmpty {
+      sharesLock.lock()
+      for token in pasteboardTokens where !pendingPasteboardTokens.contains(token) {
+        pendingPasteboardTokens.append(token)
+      }
+      sharesLock.unlock()
+      let consumed = consumePendingPasteboardTokensSync(onlyIfActive: true, presenter: nil)
+      receivedItems.append(contentsOf: consumed)
     }
 
     guard triggeredByShareUrl || !receivedItems.isEmpty else { return }
@@ -194,7 +394,108 @@ class SceneDelegate: FlutterSceneDelegate {
     }
   }
 
+  private static func pasteboardTokenFromUrl(_ url: URL) -> String? {
+    guard isInternalShareUrl(url),
+          let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+          let source = components.queryItems?.first(where: { $0.name == "source" })?.value,
+          source == "pasteboard",
+          let token = components.queryItems?.first(where: { $0.name == "token" })?.value,
+          !token.isEmpty else {
+      return nil
+    }
+    return token
+  }
+
+  static func consumePendingPasteboardTokensIfReady(presenter: UIViewController?) {
+    // Called from sceneDidBecomeActive where the scene is active even if UIApplicationState is still transitioning.
+    let items = consumePendingPasteboardTokensSync(onlyIfActive: false, presenter: presenter)
+    guard !items.isEmpty else { return }
+
+    if let channel = shareMethodChannel, isShareChannelReady {
+      let allItems = drainAllPendingShares(including: items)
+      if !allItems.isEmpty {
+        channel.invokeMethod("onShareReceived", arguments: allItems)
+      }
+    } else {
+      sharesLock.lock()
+      pendingShares.append(contentsOf: items)
+      sharesLock.unlock()
+    }
+  }
+
+  private static func consumePendingPasteboardTokensSync(
+    onlyIfActive: Bool,
+    presenter: UIViewController?
+  ) -> [[String: Any]] {
+    if onlyIfActive && UIApplication.shared.applicationState != .active {
+      return []
+    }
+
+    sharesLock.lock()
+    let tokens = pendingPasteboardTokens
+    pendingPasteboardTokens.removeAll()
+    sharesLock.unlock()
+
+    guard !tokens.isEmpty else { return [] }
+
+    var allItems: [[String: Any]] = []
+    var anyTokenReadFailed = false
+
+    for expectedToken in tokens {
+      if let items = readPasteboardShare(expectedToken: expectedToken) {
+        allItems.append(contentsOf: items)
+      } else {
+        anyTokenReadFailed = true
+      }
+    }
+
+    if allItems.isEmpty && anyTokenReadFailed, let presenter = presenter {
+      let alert = UIAlertController(
+        title: "Paste Permission Needed",
+        message: "Tap \"Allow Paste\" when prompted so Ketion can attach shared files without App Groups.",
+        preferredStyle: .alert
+      )
+      alert.addAction(UIAlertAction(title: "OK", style: .default))
+      presenter.present(alert, animated: true)
+    }
+
+    return allItems
+  }
+
+  private static func readPasteboardShare(expectedToken: String) -> [[String: Any]]? {
+    let pasteboard = UIPasteboard.general
+    guard let tokenData = pasteboard.data(forPasteboardType: pasteboardTokenType),
+          let actualToken = String(data: tokenData, encoding: .utf8),
+          actualToken == expectedToken,
+          let manifestData = pasteboard.data(forPasteboardType: pasteboardManifestType),
+          let manifest = try? JSONSerialization.jsonObject(with: manifestData, options: []) as? [[String: Any]] else {
+      return nil
+    }
+
+    var results: [[String: Any]] = []
+    for entry in manifest {
+      let type = entry["type"] as? String
+      if type == "file", let fileKey = entry["pasteboardFileKey"] as? String {
+        guard let fileData = pasteboard.data(forPasteboardType: fileKey) else {
+          continue
+        }
+        let name = (entry["name"] as? String) ?? "shared_file.bin"
+        let mimeType = (entry["mimeType"] as? String) ?? "application/octet-stream"
+        if let saved = persistIncomingFileData(fileData, fileName: name, mimeType: mimeType) {
+          results.append(saved)
+        }
+      } else {
+        results.append(entry)
+      }
+    }
+
+    // Clear Ketion's temporary share items from the clipboard once consumed.
+    pasteboard.items = []
+    return results
+  }
+
   private static func processIncomingFileUrl(_ url: URL) -> [String: Any]? {
+    cleanupOldIncomingCache()
     let accessing = url.startAccessingSecurityScopedResource()
     defer {
       if accessing {
@@ -224,12 +525,9 @@ class SceneDelegate: FlutterSceneDelegate {
     }
 
     let fileManager = FileManager.default
-    guard let cacheDir = fileManager.urls(for: .cachesDirectory, in: .userDomainMask).first else {
+    guard let incomingDir = incomingCacheDirectory() else {
       return nil
     }
-
-    let incomingDir = cacheDir.appendingPathComponent("shared_incoming")
-    try? fileManager.createDirectory(at: incomingDir, withIntermediateDirectories: true)
 
     let destinationUrl = incomingDir.appendingPathComponent("\(Int(Date().timeIntervalSince1970))_\(UUID().uuidString.prefix(8))_\(fileName)")
     try? fileManager.removeItem(at: destinationUrl)

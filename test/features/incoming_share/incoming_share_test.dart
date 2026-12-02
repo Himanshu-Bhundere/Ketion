@@ -307,5 +307,23 @@ void main() {
         'video/mp4',
       );
     });
+
+    test('derives canonical extensions and preserves existing filenames', () {
+      expect(MimeTypeUtils.extensionFromMimeType('image/jpeg; charset=utf-8'), 'jpg');
+      expect(MimeTypeUtils.extensionFromMimeType('video/mp4'), 'mp4');
+      expect(MimeTypeUtils.extensionFromMimeType('application/pdf'), 'pdf');
+      expect(
+        MimeTypeUtils.ensureExtension('IMG_001', 'image/png'),
+        'IMG_001.png',
+      );
+      expect(
+        MimeTypeUtils.ensureExtension('clip.mov', 'video/mp4'),
+        'clip.mov',
+      );
+      expect(
+        MimeTypeUtils.ensureExtension('  ', 'application/pdf'),
+        'shared_file.pdf',
+      );
+    });
   });
 }

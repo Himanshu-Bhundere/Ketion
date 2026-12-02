@@ -94,4 +94,31 @@ class MimeTypeUtils {
 
     return 'application/octet-stream';
   }
+
+  /// Returns a canonical file extension (without leading dot) for a MIME type.
+  static String? extensionFromMimeType(String? mimeType) {
+    final normalized = mimeType?.split(';').first.trim().toLowerCase();
+    if (normalized == null || normalized.isEmpty) return null;
+    for (final entry in _extensionToMimeType.entries) {
+      if (entry.value == normalized) {
+        return entry.key;
+      }
+    }
+    return null;
+  }
+
+  /// Ensures [filename] ends with an extension derived from [mimeType] if missing.
+  static String ensureExtension(String filename, String? mimeType) {
+    final trimmed = filename.trim();
+    if (trimmed.isEmpty) {
+      final ext = extensionFromMimeType(mimeType);
+      return ext != null ? 'shared_file.$ext' : 'shared_file.bin';
+    }
+    final lastDot = trimmed.lastIndexOf('.');
+    if (lastDot > 0 && lastDot < trimmed.length - 1) {
+      return trimmed;
+    }
+    final ext = extensionFromMimeType(mimeType);
+    return ext != null ? '$trimmed.$ext' : trimmed;
+  }
 }

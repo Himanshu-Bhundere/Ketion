@@ -660,8 +660,12 @@ class SuperEditorHostState extends ConsumerState<SuperEditorHost> {
           'Shared file not found on disk: ${item.localPath}',
         );
       }
+      final mimeType = MimeTypeUtils.resolve(
+        mimeType: item.mimeType,
+        filename: item.name,
+      );
       final file = PlatformFile(
-        name: item.name,
+        name: MimeTypeUtils.ensureExtension(item.name, mimeType),
         path: item.localPath,
         size: item.size ?? 0,
       );
@@ -670,11 +674,6 @@ class SuperEditorHostState extends ConsumerState<SuperEditorHost> {
       final newBlockId = const Uuid().v7();
       _adapter.registry
           .registerPendingMapping(nodeId: newNodeId, blockId: newBlockId);
-
-      final mimeType = MimeTypeUtils.resolve(
-        mimeType: item.mimeType,
-        filename: item.name,
-      );
       final attachment =
           await ref.read(attachmentRepositoryProvider).saveAttachment(
                 pageId: widget.pageId,

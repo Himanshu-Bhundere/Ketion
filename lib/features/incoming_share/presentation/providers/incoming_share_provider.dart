@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../../../core/utils/mime_type_utils.dart';
 import '../../../../core/utils/result.dart';
 import '../../../../core/router/app_router.dart';
 import '../../../../core/router/routes.dart';
@@ -208,8 +209,12 @@ class IncomingShareCoordinator {
             );
           }
 
+          final resolvedMime = MimeTypeUtils.resolve(
+            mimeType: item.mimeType,
+            filename: item.name,
+          );
           final platformFile = PlatformFile(
-            name: item.name,
+            name: MimeTypeUtils.ensureExtension(item.name, resolvedMime),
             path: item.localPath,
             size: item.size ?? 0,
           );
@@ -218,7 +223,7 @@ class IncomingShareCoordinator {
             pageId: pageId,
             blockId: blockId,
             file: platformFile,
-            mimeType: item.mimeType,
+            mimeType: resolvedMime,
           );
 
           if (attachment == null) {

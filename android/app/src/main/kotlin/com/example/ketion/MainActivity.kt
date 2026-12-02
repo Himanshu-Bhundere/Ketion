@@ -451,6 +451,13 @@ class MainActivity: FlutterActivity() {
             val shareDir = File(cacheDir, "shared_incoming")
             if (!shareDir.exists()) shareDir.mkdirs()
 
+            val cutoffMs = System.currentTimeMillis() - 24L * 60L * 60L * 1000L
+            shareDir.listFiles()?.forEach { staleFile ->
+                if (staleFile.isFile && staleFile.lastModified() < cutoffMs) {
+                    staleFile.delete()
+                }
+            }
+
             val uniqueId = UUID.randomUUID().toString().take(8)
             val destFile = File(shareDir, "${System.currentTimeMillis()}_${uniqueId}_$safeName")
             val inputStream = if (uri.scheme == "file" && uri.path != null) {
@@ -465,12 +472,14 @@ class MainActivity: FlutterActivity() {
                 }
             }
 
+            val resolvedSize = if (size != null && size > 0L) size else destFile.length()
+
             mapOf(
                 "type" to "file",
                 "name" to finalName,
                 "localPath" to destFile.absolutePath,
                 "mimeType" to mimeType,
-                "size" to (size ?: destFile.length())
+                "size" to resolvedSize
             )
         } catch (e: Exception) {
             android.util.Log.e("MainActivity", "Failed to process shared URI: $uri", e)

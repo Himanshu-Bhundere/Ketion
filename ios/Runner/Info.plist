@@ -2,8 +2,16 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>ALTAppGroups</key>
+	<array>
+		<string>group.com.example.ketion</string>
+	</array>
 	<key>AppGroupId</key>
 	<string>group.com.example.ketion</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Ketion uses your camera to capture photos and videos for your notes.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Ketion accesses your photo library to attach images and videos to your notes.</string>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>

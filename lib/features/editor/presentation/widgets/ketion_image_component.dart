@@ -126,7 +126,7 @@ class _KetionImageComponentState extends ConsumerState<KetionImageComponent> {
         final pathAsync = ref.watch(attachmentPathProvider(attachment));
         return pathAsync.when(
           data: (localPath) {
-            if (localPath == null) {
+            if (localPath == null || localPath.isEmpty) {
               return _buildPlaceholder(context, 'Image file not found.');
             }
 

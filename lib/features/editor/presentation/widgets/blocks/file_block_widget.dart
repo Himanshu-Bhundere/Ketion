@@ -73,7 +73,7 @@ class _FileBlockWidgetState extends ConsumerState<FileBlockWidget> {
 
         return pathAsync.when(
           data: (localPath) {
-            if (localPath == null) {
+            if (localPath == null || localPath.isEmpty) {
               return const ListTile(
                 leading: Icon(Icons.broken_image),
                 title: Text('File not found'),
@@ -81,7 +81,8 @@ class _FileBlockWidgetState extends ConsumerState<FileBlockWidget> {
             }
 
             final fileName =
-                attachment.localPath?.split('/').last ?? 'Unknown file';
+                attachment.localPath?.split(RegExp(r'[\\/]')).last ??
+                    'Unknown file';
             final fileSize = (attachment.fileSize) / 1024 / 1024;
 
             IconData iconData = Icons.insert_drive_file;

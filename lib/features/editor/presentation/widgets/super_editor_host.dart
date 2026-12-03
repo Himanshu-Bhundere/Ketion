@@ -419,12 +419,19 @@ class SuperEditorHostState extends ConsumerState<SuperEditorHost> {
       _adapter.registry
           .registerPendingMapping(nodeId: newNodeId, blockId: newBlockId);
 
+      final resolvedMime = MimeTypeUtils.resolve(
+        filename: file.name,
+        extension: file.extension,
+      );
       final attachment =
           await ref.read(attachmentRepositoryProvider).saveAttachment(
                 pageId: widget.pageId,
                 blockId: newBlockId,
                 sourceFile: file,
-                mimeType: '$mimePrefix/${file.extension}',
+                mimeType: resolvedMime == 'application/octet-stream' &&
+                        file.extension != null
+                    ? '$mimePrefix/${file.extension}'
+                    : resolvedMime,
               );
 
       if (mounted) {
@@ -509,12 +516,18 @@ class SuperEditorHostState extends ConsumerState<SuperEditorHost> {
       _adapter.registry
           .registerPendingMapping(nodeId: newNodeId, blockId: newBlockId);
 
+      final resolvedMime = MimeTypeUtils.resolve(
+        filename: file.name,
+        extension: file.extension,
+      );
       final attachment =
           await ref.read(attachmentRepositoryProvider).saveAttachment(
                 pageId: widget.pageId,
                 blockId: newBlockId,
                 sourceFile: file,
-                mimeType: 'image/${file.extension}',
+                mimeType: resolvedMime == 'application/octet-stream'
+                    ? 'image/${file.extension ?? 'jpeg'}'
+                    : resolvedMime,
               );
 
       if (mounted) {
@@ -573,9 +586,10 @@ class SuperEditorHostState extends ConsumerState<SuperEditorHost> {
       _adapter.registry
           .registerPendingMapping(nodeId: newNodeId, blockId: newBlockId);
 
-      final mimeType = file.extension == 'pdf'
-          ? 'application/pdf'
-          : 'application/octet-stream';
+      final mimeType = MimeTypeUtils.resolve(
+        filename: file.name,
+        extension: file.extension,
+      );
 
       final attachment =
           await ref.read(attachmentRepositoryProvider).saveAttachment(
@@ -660,6 +674,10 @@ class SuperEditorHostState extends ConsumerState<SuperEditorHost> {
           'Shared file not found on disk: ${item.localPath}',
         );
       }
+      int resolvedSize = item.size ?? 0;
+      if (!kIsWeb && resolvedSize <= 0) {
+        resolvedSize = await io.File(item.localPath!).length();
+      }
       final mimeType = MimeTypeUtils.resolve(
         mimeType: item.mimeType,
         filename: item.name,
@@ -667,7 +685,7 @@ class SuperEditorHostState extends ConsumerState<SuperEditorHost> {
       final file = PlatformFile(
         name: MimeTypeUtils.ensureExtension(item.name, mimeType),
         path: item.localPath,
-        size: item.size ?? 0,
+        size: resolvedSize,
       );
 
       final newNodeId = Editor.createNodeId();

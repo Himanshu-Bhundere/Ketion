@@ -73,7 +73,7 @@ class _PdfBlockWidgetState extends ConsumerState<PdfBlockWidget> {
 
         return pathAsync.when(
           data: (localPath) {
-            if (localPath == null) {
+            if (localPath == null || localPath.isEmpty) {
               return const SizedBox(
                 height: 80,
                 child: Center(child: Text('PDF file not available locally')),
@@ -81,7 +81,8 @@ class _PdfBlockWidgetState extends ConsumerState<PdfBlockWidget> {
             }
 
             final fileName =
-                attachment.localPath?.split('/').last ?? 'Document.pdf';
+                attachment.localPath?.split(RegExp(r'[\\/]')).last ??
+                    'Document.pdf';
             final fileSize = attachment.fileSize / 1024 / 1024;
 
             return Card(

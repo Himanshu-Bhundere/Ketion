@@ -75,7 +75,7 @@ class _ImageBlockWidgetState extends ConsumerState<ImageBlockWidget> {
 
         return pathAsync.when(
           data: (localPath) {
-            if (localPath == null) {
+            if (localPath == null || localPath.isEmpty) {
               return const SizedBox(
                 height: 100,
                 child: Center(child: Text('Image file not found')),

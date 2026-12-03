@@ -1,3 +1,5 @@
+import 'dart:io' as io;
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:pdfx/pdfx.dart';
@@ -20,6 +22,8 @@ class KetionPdfPlayerComponent extends ConsumerStatefulWidget {
 class _KetionPdfPlayerComponentState
     extends ConsumerState<KetionPdfPlayerComponent> {
   PdfController? _pdfController;
+  String? _loadedPath;
+  bool _hasValidationError = false;
 
   @override
   void dispose() {
@@ -28,9 +32,66 @@ class _KetionPdfPlayerComponentState
   }
 
   void _initController(String path) {
-    if (_pdfController != null) return;
+    if (_loadedPath == path && (_pdfController != null || _hasValidationError)) {
+      return;
+    }
+    _pdfController?.dispose();
+    _pdfController = null;
+    _loadedPath = path;
+
+    if (!kIsWeb) {
+      final file = io.File(path);
+      if (!file.existsSync() || file.lengthSync() <= 0) {
+        _hasValidationError = true;
+        return;
+      }
+    }
+
+    _hasValidationError = false;
     _pdfController = PdfController(
       document: PdfDocument.openFile(path),
+    );
+  }
+
+  Widget _buildPdfErrorCard(BuildContext context, String localPath, String detail) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(16.0),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.picture_as_pdf_outlined,
+              size: 40,
+              color: Colors.red.shade400,
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Unable to preview PDF',
+              style: Theme.of(context).textTheme.titleSmall,
+            ),
+            const SizedBox(height: 4),
+            Text(
+              detail,
+              style: Theme.of(context)
+                  .textTheme
+                  .bodySmall
+                  ?.copyWith(color: Colors.grey),
+              textAlign: TextAlign.center,
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+            ),
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              onPressed: () {
+                ref.read(attachmentLauncherProvider).launch(localPath);
+              },
+              icon: const Icon(Icons.open_in_new, size: 16),
+              label: const Text('Open externally'),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -58,7 +119,7 @@ class _KetionPdfPlayerComponentState
 
         return pathAsync.when(
           data: (localPath) {
-            if (localPath == null) {
+            if (localPath == null || localPath.isEmpty) {
               return const SizedBox(
                 height: 100,
                 child: Center(child: Text('PDF file not available locally')),
@@ -68,7 +129,8 @@ class _KetionPdfPlayerComponentState
             _initController(localPath);
 
             final fileName =
-                attachment.localPath?.split('/').last ?? 'Document.pdf';
+                attachment.localPath?.split(RegExp(r'[\\/]')).last ??
+                    'Document.pdf';
             final fileSize = attachment.fileSize / 1024 / 1024;
 
             return Column(
@@ -88,10 +150,25 @@ class _KetionPdfPlayerComponentState
                       topLeft: Radius.circular(8.0),
                       topRight: Radius.circular(8.0),
                     ),
-                    child: PdfView(
-                      controller: _pdfController!,
-                      scrollDirection: Axis.vertical,
-                    ),
+                    child: _hasValidationError || _pdfController == null
+                        ? _buildPdfErrorCard(
+                            context,
+                            localPath,
+                            'PDF file is missing or empty.',
+                          )
+                        : PdfView(
+                            controller: _pdfController!,
+                            scrollDirection: Axis.vertical,
+                            builders: PdfViewBuilders<DefaultBuilderOptions>(
+                              options: const DefaultBuilderOptions(),
+                              errorBuilder: (context, error) =>
+                                  _buildPdfErrorCard(
+                                context,
+                                localPath,
+                                error.toString(),
+                              ),
+                            ),
+                          ),
                   ),
                 ),
                 Container(

@@ -141,7 +141,7 @@ class _AudioBlockWidgetState extends ConsumerState<AudioBlockWidget> {
 
         return pathAsync.when(
           data: (localPath) {
-            if (localPath == null) {
+            if (localPath == null || localPath.isEmpty) {
               return const SizedBox(
                 height: 60,
                 child: Center(child: Text('Audio file not available locally')),

@@ -76,7 +76,7 @@ class _VideoBlockWidgetState extends ConsumerState<VideoBlockWidget> {
 
         return pathAsync.when(
           data: (localPath) {
-            if (localPath == null) {
+            if (localPath == null || localPath.isEmpty) {
               return const SizedBox(
                 height: 200,
                 child: Center(child: Text('Video file not available locally')),

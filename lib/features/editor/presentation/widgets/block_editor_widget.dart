@@ -464,7 +464,7 @@ class _BlockEditorWidgetState extends ConsumerState<BlockEditorWidget> {
       }
 
       final platformFile = PlatformFile(
-        name: path.split('/').last,
+        name: path.split(RegExp(r'[\\/]')).last,
         size: await file.length(),
         path: path,
       );

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' as io;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -250,6 +251,9 @@ class _KetionAppState extends ConsumerState<KetionApp>
 
                 final items = <IncomingShareItem>[];
                 for (final file in detail.files) {
+                  if (!kIsWeb && await io.FileSystemEntity.isDirectory(file.path)) {
+                    continue;
+                  }
                   final length = await file.length();
                   final mimeType = MimeTypeUtils.resolve(
                     mimeType: file.mimeType,

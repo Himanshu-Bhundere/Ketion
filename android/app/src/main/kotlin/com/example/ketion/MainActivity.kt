@@ -18,6 +18,7 @@ import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.util.ArrayList
 import java.util.UUID
+import java.util.concurrent.Executors
 
 class MainActivity: FlutterActivity() {
     private val CHANNEL = "com.example.ketion/assistive_ball"
@@ -25,6 +26,7 @@ class MainActivity: FlutterActivity() {
     private var shareMethodChannel: MethodChannel? = null
     private var isShareChannelReady = false
     private val pendingShares = mutableListOf<Map<String, Any?>>()
+    private val shareExecutor = Executors.newSingleThreadExecutor()
     private var pendingPermissionResult: MethodChannel.Result? = null
     private var lastBallX: Int = -1
     private var lastBallY: Int = -1
@@ -271,6 +273,7 @@ class MainActivity: FlutterActivity() {
     override fun onDestroy() {
         pendingPermissionResult = null
         isShareChannelReady = false
+        shareExecutor.shutdownNow()
         if (methodChannel != null) {
             methodChannel = null
         }
@@ -361,21 +364,52 @@ class MainActivity: FlutterActivity() {
                 }
             }
 
-            // Process all gathered URIs
-            for (uri in urisToProcess) {
-                processUri(uri, mimeType)?.let { receivedItems.add(it) }
+            val urisSnapshot = urisToProcess.toList()
+            if (urisSnapshot.isEmpty()) {
+                deliverIncomingShareItems(receivedItems)
+                return
+            }
+
+            // Copy potentially large shared files (e.g. > 40 MB videos/PDFs) off the UI thread.
+            val immediateItems = receivedItems.toList()
+            shareExecutor.execute {
+                pruneStaleIncomingShareCache()
+                val extractedItems = mutableListOf<Map<String, Any?>>()
+                extractedItems.addAll(immediateItems)
+                for (uri in urisSnapshot) {
+                    processUri(uri, mimeType)?.let { extractedItems.add(it) }
+                }
+                if (extractedItems.isNotEmpty()) {
+                    runOnUiThread {
+                        if (!isDestroyed && !isFinishing) {
+                            deliverIncomingShareItems(extractedItems)
+                        }
+                    }
+                }
             }
         } catch (e: Exception) {
             android.util.Log.e("MainActivity", "Failed to extract shared items", e)
         }
+    }
 
-        if (receivedItems.isNotEmpty()) {
-            if (shareMethodChannel != null && isShareChannelReady) {
-                shareMethodChannel?.invokeMethod("onShareReceived", receivedItems)
-            } else {
-                synchronized(pendingShares) {
-                    pendingShares.addAll(receivedItems)
-                }
+    private fun deliverIncomingShareItems(receivedItems: List<Map<String, Any?>>) {
+        if (receivedItems.isEmpty()) return
+        if (shareMethodChannel != null && isShareChannelReady) {
+            shareMethodChannel?.invokeMethod("onShareReceived", receivedItems)
+        } else {
+            synchronized(pendingShares) {
+                pendingShares.addAll(receivedItems)
+            }
+        }
+    }
+
+    private fun pruneStaleIncomingShareCache() {
+        val shareDir = File(cacheDir, "shared_incoming")
+        if (!shareDir.exists()) return
+        val cutoffMs = System.currentTimeMillis() - 24L * 60L * 60L * 1000L
+        shareDir.listFiles()?.forEach { staleFile ->
+            if (staleFile.isFile && staleFile.lastModified() < cutoffMs) {
+                staleFile.delete()
             }
         }
     }
@@ -421,6 +455,10 @@ class MainActivity: FlutterActivity() {
             if (name.isNullOrBlank()) {
                 name = uri.lastPathSegment ?: "shared_file_${System.currentTimeMillis()}"
             }
+            name = name!!.substringAfterLast('/').substringAfterLast(':')
+            if (name.isNullOrBlank()) {
+                name = "shared_file_${System.currentTimeMillis()}"
+            }
 
             val resolvedFromResolver = if (uri.scheme == "content") contentResolver.getType(uri) else null
             val rawExt = MimeTypeMap.getFileExtensionFromUrl(name)?.lowercase()
@@ -437,13 +475,20 @@ class MainActivity: FlutterActivity() {
             } else {
                 fallbackMimeType
             }
-            val mimeType = resolvedFromResolver ?: resolvedFromExt ?: normalizedFallback
+            val mimeType = resolvedFromResolver?.takeIf { it != "application/octet-stream" }
+                ?: resolvedFromExt
+                ?: resolvedFromResolver
+                ?: normalizedFallback
 
             var finalName = name!!
-            if (!finalName.contains('.') && mimeType != "application/octet-stream") {
+            val currentExt = finalName.substringAfterLast('.', "").lowercase()
+            val hasGenericExt = !finalName.contains('.') || currentExt == "bin" || currentExt == "tmp"
+            if (hasGenericExt && mimeType != "application/octet-stream") {
                 val inferredExt = MimeTypeMap.getSingleton().getExtensionFromMimeType(mimeType)
+                    ?: inferExtensionFromMimeType(mimeType)
                 if (!inferredExt.isNullOrBlank()) {
-                    finalName = "$finalName.$inferredExt"
+                    val baseName = if (finalName.contains('.')) finalName.substringBeforeLast('.') else finalName
+                    finalName = "${if (baseName.isBlank()) "shared_file" else baseName}.$inferredExt"
                 }
             }
 
@@ -451,28 +496,23 @@ class MainActivity: FlutterActivity() {
             val shareDir = File(cacheDir, "shared_incoming")
             if (!shareDir.exists()) shareDir.mkdirs()
 
-            val cutoffMs = System.currentTimeMillis() - 24L * 60L * 60L * 1000L
-            shareDir.listFiles()?.forEach { staleFile ->
-                if (staleFile.isFile && staleFile.lastModified() < cutoffMs) {
-                    staleFile.delete()
-                }
-            }
-
             val uniqueId = UUID.randomUUID().toString().take(8)
             val destFile = File(shareDir, "${System.currentTimeMillis()}_${uniqueId}_$safeName")
             val inputStream = if (uri.scheme == "file" && uri.path != null) {
                 File(uri.path!!).inputStream()
             } else {
                 contentResolver.openInputStream(uri)
+                    ?: contentResolver.openAssetFileDescriptor(uri, "r")?.createInputStream()
             } ?: return null
 
             inputStream.use { input ->
                 destFile.outputStream().use { output ->
-                    input.copyTo(output)
+                    input.copyTo(output, bufferSize = 65536)
                 }
             }
 
-            val resolvedSize = if (size != null && size > 0L) size else destFile.length()
+            val diskLength = destFile.length()
+            val resolvedSize = if (diskLength > 0L) diskLength else (size ?: 0L)
 
             mapOf(
                 "type" to "file",
@@ -484,6 +524,31 @@ class MainActivity: FlutterActivity() {
         } catch (e: Exception) {
             android.util.Log.e("MainActivity", "Failed to process shared URI: $uri", e)
             null
+        }
+    }
+
+    private fun inferExtensionFromMimeType(mimeType: String): String? {
+        return when (mimeType.lowercase().substringBefore(';').trim()) {
+            "application/pdf" -> "pdf"
+            "image/jpeg" -> "jpg"
+            "image/png" -> "png"
+            "image/gif" -> "gif"
+            "image/webp" -> "webp"
+            "image/heic" -> "heic"
+            "image/heif" -> "heif"
+            "video/mp4" -> "mp4"
+            "video/quicktime" -> "mov"
+            "video/x-m4v" -> "m4v"
+            "video/x-matroska" -> "mkv"
+            "video/webm" -> "webm"
+            "audio/mpeg" -> "mp3"
+            "audio/mp4" -> "m4a"
+            "audio/wav" -> "wav"
+            "audio/aac" -> "aac"
+            "audio/ogg" -> "ogg"
+            "text/plain" -> "txt"
+            "text/markdown" -> "md"
+            else -> null
         }
     }
 

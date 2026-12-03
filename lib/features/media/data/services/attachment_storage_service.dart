@@ -34,9 +34,24 @@ class StorageAttachmentResult {
 ///
 /// Uses content-addressable storage (SHA-256) for deduplication.
 class AttachmentStorageService {
+  static const int maxInMemoryImageDecodeBytes = 25 * 1024 * 1024;
   final ChecksumService _checksumService;
 
   AttachmentStorageService(this._checksumService);
+
+  String _resolveExtension(PlatformFile sourceFile) {
+    final rawExt = sourceFile.extension?.trim();
+    if (rawExt != null && rawExt.isNotEmpty) {
+      return rawExt.toLowerCase();
+    }
+    if (sourceFile.path != null && sourceFile.path!.isNotEmpty) {
+      final pathExt = p.extension(sourceFile.path!);
+      if (pathExt.startsWith('.') && pathExt.length > 1) {
+        return pathExt.substring(1).toLowerCase();
+      }
+    }
+    return '';
+  }
 
   Future<io.Directory> get _attachmentsDir async {
     final dir = await getApplicationSupportDirectory();
@@ -65,10 +80,13 @@ class AttachmentStorageService {
     final mediaDir = await _attachmentsDir;
     int originalSize = sourceFile.size;
     int? compressedSize;
-    final ext = sourceFile.extension?.toLowerCase() ?? '';
+    final ext = _resolveExtension(sourceFile);
     final isImage = ['jpg', 'jpeg', 'png', 'webp'].contains(ext);
 
     Uint8List? fileBytes = sourceFile.bytes;
+    if (fileBytes != null && originalSize <= 0) {
+      originalSize = fileBytes.length;
+    }
     if (fileBytes == null) {
       if (sourceFile.path == null) {
         throw StateError('Cannot save attachment: neither path nor bytes available.');
@@ -80,14 +98,20 @@ class AttachmentStorageService {
       if (originalSize <= 0) {
         originalSize = await srcFile.length();
       }
-      // Decode/buffer bytes only when image resizing or thumbnailing requires them.
-      if (isImage && (compressImage || generateThumbnail)) {
+      // Decode/buffer bytes only when image resizing or thumbnailing requires them
+      // and the file fits safely within mobile memory bounds.
+      if (isImage &&
+          (compressImage || generateThumbnail) &&
+          originalSize <= maxInMemoryImageDecodeBytes) {
         fileBytes = await srcFile.readAsBytes();
       }
     }
 
     // Optional image resizing and JPEG compression if image exceeds standard bounds
-    if (compressImage && isImage && fileBytes != null) {
+    if (compressImage &&
+        isImage &&
+        fileBytes != null &&
+        fileBytes.length <= maxInMemoryImageDecodeBytes) {
       try {
         final image_lib.Image? decoded = image_lib.decodeImage(fileBytes);
         if (decoded != null) {
@@ -115,9 +139,7 @@ class AttachmentStorageService {
         : await _checksumService.calculateSha256(sourceFile);
 
     final prefix = hash.substring(0, 2);
-    final extension = sourceFile.extension != null
-        ? '.${sourceFile.extension!.toLowerCase()}'
-        : '';
+    final extension = ext.isNotEmpty ? '.$ext' : '';
 
     // e.g., Attachments/ab
     final prefixDir = io.Directory(p.join(mediaDir.path, prefix));
@@ -142,7 +164,7 @@ class AttachmentStorageService {
     }
 
     String? thumbnailRelativePath;
-    if (generateThumbnail && isImage) {
+    if (generateThumbnail && isImage && originalSize <= maxInMemoryImageDecodeBytes) {
       final thumbFileName = '${hash}_thumb.jpg';
       thumbnailRelativePath =
           p.join(prefix, thumbFileName).replaceAll('\\', '/');

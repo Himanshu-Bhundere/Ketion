@@ -107,7 +107,8 @@ class MimeTypeUtils {
     return null;
   }
 
-  /// Ensures [filename] ends with an extension derived from [mimeType] if missing.
+  /// Ensures [filename] ends with an extension derived from [mimeType] if missing
+  /// or generic (`.bin`, `.tmp`).
   static String ensureExtension(String filename, String? mimeType) {
     final trimmed = filename.trim();
     if (trimmed.isEmpty) {
@@ -116,6 +117,13 @@ class MimeTypeUtils {
     }
     final lastDot = trimmed.lastIndexOf('.');
     if (lastDot > 0 && lastDot < trimmed.length - 1) {
+      final existingExt = trimmed.substring(lastDot + 1).toLowerCase();
+      if (existingExt == 'bin' || existingExt == 'tmp') {
+        final ext = extensionFromMimeType(mimeType);
+        if (ext != null) {
+          return '${trimmed.substring(0, lastDot)}.$ext';
+        }
+      }
       return trimmed;
     }
     final ext = extensionFromMimeType(mimeType);

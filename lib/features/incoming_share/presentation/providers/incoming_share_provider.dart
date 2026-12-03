@@ -209,6 +209,11 @@ class IncomingShareCoordinator {
             );
           }
 
+          int resolvedSize = item.size ?? 0;
+          if (!kIsWeb && resolvedSize <= 0) {
+            resolvedSize = await io.File(item.localPath!).length();
+          }
+
           final resolvedMime = MimeTypeUtils.resolve(
             mimeType: item.mimeType,
             filename: item.name,
@@ -216,7 +221,7 @@ class IncomingShareCoordinator {
           final platformFile = PlatformFile(
             name: MimeTypeUtils.ensureExtension(item.name, resolvedMime),
             path: item.localPath,
-            size: item.size ?? 0,
+            size: resolvedSize,
           );
 
           final attachment = await mediaPicker.importExternalFile(

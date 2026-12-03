@@ -42,11 +42,15 @@ class MediaPickerService {
         bytes: kIsWeb ? await xFile.readAsBytes() : null,
       );
 
+      final mimeType = MimeTypeUtils.resolve(
+        filename: xFile.name,
+      );
+
       final attachment = await _repository.saveAttachment(
         pageId: pageId,
         blockId: blockId,
         sourceFile: platformFile,
-        mimeType: 'image/jpeg',
+        mimeType: mimeType,
       );
       return attachment;
     } catch (e) {
@@ -97,17 +101,10 @@ class MediaPickerService {
     }
 
     try {
-      // Improved mimeType detection (rudimentary)
-      String mimeType = 'application/octet-stream';
-      final extension = platformFile.extension ??
-          platformFile.name.split('.').last.toLowerCase();
-      if (['mp4', 'mov', 'avi'].contains(extension)) {
-        mimeType = 'video/$extension';
-      }
-      if (['mp3', 'wav', 'm4a'].contains(extension)) {
-        mimeType = 'audio/$extension';
-      }
-      if (extension == 'pdf') mimeType = 'application/pdf';
+      final mimeType = MimeTypeUtils.resolve(
+        filename: platformFile.name,
+        extension: platformFile.extension,
+      );
 
       final attachment = await _repository.saveAttachment(
         pageId: pageId,
@@ -123,12 +120,12 @@ class MediaPickerService {
 
   Future<Attachment?> pickCoverImage({
     required String pageId,
-    int maxSizeInBytes = 20 * 1024 * 1024,
+    int maxSizeInBytes = 50 * 1024 * 1024,
   }) async {
     final result = await FilePicker.platform.pickFiles(
       type: FileType.image,
       allowMultiple: false,
-      withData: true,
+      withData: kIsWeb,
     );
 
     if (result == null || result.files.isEmpty) return null;
@@ -140,37 +137,23 @@ class MediaPickerService {
     }
 
     if (file.size > maxSizeInBytes) {
-      throw StateError('Cover images must be 20 MB or smaller.');
+      final limitMB = maxSizeInBytes ~/ (1024 * 1024);
+      throw StateError('Cover images must be $limitMB MB or smaller.');
     }
 
-    String mimeType = 'image/jpeg';
-    final extension = file.extension?.toLowerCase() ??
-        file.name.split('.').last.toLowerCase();
-    switch (extension) {
-      case 'png':
-        mimeType = 'image/png';
-        break;
-      case 'webp':
-        mimeType = 'image/webp';
-        break;
-      case 'gif':
-        mimeType = 'image/gif';
-        break;
-      case 'bmp':
-        mimeType = 'image/bmp';
-        break;
-      case 'jpg':
-      case 'jpeg':
-      default:
-        mimeType = 'image/jpeg';
-        break;
-    }
+    final mimeType = MimeTypeUtils.resolve(
+      filename: file.name,
+      extension: file.extension,
+    );
+    final resolvedMime = mimeType == 'application/octet-stream'
+        ? 'image/jpeg'
+        : mimeType;
 
     return _repository.saveAttachment(
       pageId: pageId,
       blockId: 'page-cover:$pageId',
       sourceFile: file,
-      mimeType: mimeType,
+      mimeType: resolvedMime,
     );
   }
 

@@ -170,4 +170,25 @@ void main() {
     final retrieved = await repository.getAttachment(attachment.id);
     expect(retrieved, isNull);
   });
+
+  test('saveAttachment computes actual fileSize from disk when sourceFile.size is 0', () async {
+    final pdfFile = File(p.join(tempDir.path, 'shared_sample.pdf'));
+    const pdfBytes = '%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n';
+    await pdfFile.writeAsString(pdfBytes);
+
+    final attachment = await repository.saveAttachment(
+      pageId: 'page-1',
+      blockId: 'block-1',
+      sourceFile: PlatformFile(
+        name: 'shared_sample.pdf',
+        path: pdfFile.path,
+        size: 0,
+      ),
+      mimeType: 'application/pdf',
+    );
+
+    expect(attachment.fileSize, pdfBytes.length);
+    expect(attachment.originalFileSize, pdfBytes.length);
+    expect(attachment.localPath, endsWith('.pdf'));
+  });
 }

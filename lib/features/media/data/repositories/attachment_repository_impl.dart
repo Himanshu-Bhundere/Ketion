@@ -40,7 +40,8 @@ class AttachmentRepositoryImpl implements AttachmentRepository {
     final sha256 = mediaResult.$3;
     final originalFileSize = mediaResult.originalFileSize ?? fileSize;
     final compressedFileSize = mediaResult.compressedFileSize;
-    final effectiveFileSize = compressedFileSize ?? fileSize;
+    final effectiveFileSize = compressedFileSize ??
+        (originalFileSize > 0 ? originalFileSize : fileSize);
 
     final id = _uuid.v4();
     final now = DateTime.now();

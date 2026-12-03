@@ -324,6 +324,14 @@ void main() {
         MimeTypeUtils.ensureExtension('  ', 'application/pdf'),
         'shared_file.pdf',
       );
+      expect(
+        MimeTypeUtils.ensureExtension('shared_item.bin', 'application/pdf'),
+        'shared_item.pdf',
+      );
+      expect(
+        MimeTypeUtils.ensureExtension('shared_item.tmp', 'video/quicktime'),
+        'shared_item.mov',
+      );
     });
   });
 }

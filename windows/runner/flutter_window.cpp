@@ -83,12 +83,27 @@ std::wstring Utf16FromUtf8(const std::string& utf8) {
 
 std::string DecodeFileUriToPath(const std::string& uri) {
   std::string path = uri.substr(7);  // strip "file://"
+  bool is_unc = false;
+  if (path.size() >= 10) {
+    std::string prefix = path.substr(0, 10);
+    std::transform(prefix.begin(), prefix.end(), prefix.begin(), [](unsigned char c) {
+      return static_cast<char>(std::tolower(c));
+    });
+    if (prefix == "localhost/") {
+      path = path.substr(9);  // keep leading '/' before drive letter
+    }
+  }
   if (path.size() >= 3 && path[0] == '/' &&
       std::isalpha(static_cast<unsigned char>(path[1])) && path[2] == ':') {
     path = path.substr(1);
+  } else if (!path.empty() && path[0] != '/') {
+    is_unc = true;
   }
   std::string decoded;
-  decoded.reserve(path.size());
+  decoded.reserve(path.size() + (is_unc ? 2 : 0));
+  if (is_unc) {
+    decoded += "\\\\";
+  }
   for (size_t i = 0; i < path.size(); ++i) {
     if (path[i] == '%' && i + 2 < path.size() &&
         std::isxdigit(static_cast<unsigned char>(path[i + 1])) &&

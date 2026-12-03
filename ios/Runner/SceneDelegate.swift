@@ -284,7 +284,22 @@ class SceneDelegate: FlutterSceneDelegate {
           let json = try? JSONSerialization.jsonObject(with: data, options: []) as? [[String: Any]] else {
       return []
     }
-    return json
+    return json.map { item in
+      guard (item["type"] as? String) == "file",
+            let localPath = item["localPath"] as? String,
+            let attrs = try? FileManager.default.attributesOfItem(atPath: localPath),
+            let diskSize = attrs[.size] as? Int64,
+            diskSize > 0 else {
+        return item
+      }
+      let reported = (item["size"] as? NSNumber)?.int64Value ?? 0
+      if reported > 0 {
+        return item
+      }
+      var updated = item
+      updated["size"] = diskSize
+      return updated
+    }
   }
 
   private static func clearAppGroupPendingShares() {
@@ -439,35 +454,59 @@ class SceneDelegate: FlutterSceneDelegate {
     guard !tokens.isEmpty else { return [] }
 
     var allItems: [[String: Any]] = []
-    var anyTokenReadFailed = false
+    var failedTokens: [String] = []
 
     for expectedToken in tokens {
       if let items = readPasteboardShare(expectedToken: expectedToken) {
         allItems.append(contentsOf: items)
       } else {
-        anyTokenReadFailed = true
+        failedTokens.append(expectedToken)
       }
     }
 
-    if allItems.isEmpty && anyTokenReadFailed, let presenter = presenter {
+    if allItems.isEmpty && !failedTokens.isEmpty, let presenter = presenter {
+      sharesLock.lock()
+      for token in failedTokens where !pendingPasteboardTokens.contains(token) {
+        pendingPasteboardTokens.append(token)
+      }
+      sharesLock.unlock()
+
       let alert = UIAlertController(
         title: "Paste Permission Needed",
         message: "Tap \"Allow Paste\" when prompted so Ketion can attach shared files without App Groups.",
         preferredStyle: .alert
       )
-      alert.addAction(UIAlertAction(title: "OK", style: .default))
+      alert.addAction(UIAlertAction(title: "Retry", style: .default) { _ in
+        consumePendingPasteboardTokensIfReady(presenter: presenter)
+      })
+      alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in
+        sharesLock.lock()
+        pendingPasteboardTokens.removeAll { failedTokens.contains($0) }
+        sharesLock.unlock()
+      })
       presenter.present(alert, animated: true)
     }
 
     return allItems
   }
 
+  private static func readPasteboardChunkData(
+    from pasteboard: UIPasteboard,
+    type: String
+  ) -> Data? {
+    if let itemSet = pasteboard.itemSet(withPasteboardTypes: [type]),
+       let first = pasteboard.data(forPasteboardType: type, inItemSet: itemSet)?.first {
+      return first
+    }
+    return pasteboard.data(forPasteboardType: type)
+  }
+
   private static func readPasteboardShare(expectedToken: String) -> [[String: Any]]? {
     let pasteboard = UIPasteboard.general
-    guard let tokenData = pasteboard.data(forPasteboardType: pasteboardTokenType),
+    guard let tokenData = readPasteboardChunkData(from: pasteboard, type: pasteboardTokenType),
           let actualToken = String(data: tokenData, encoding: .utf8),
           actualToken == expectedToken,
-          let manifestData = pasteboard.data(forPasteboardType: pasteboardManifestType),
+          let manifestData = readPasteboardChunkData(from: pasteboard, type: pasteboardManifestType),
           let manifest = try? JSONSerialization.jsonObject(with: manifestData, options: []) as? [[String: Any]] else {
       return nil
     }
@@ -475,9 +514,25 @@ class SceneDelegate: FlutterSceneDelegate {
     var results: [[String: Any]] = []
     for entry in manifest {
       let type = entry["type"] as? String
-      if type == "file", let fileKey = entry["pasteboardFileKey"] as? String {
-        guard let fileData = pasteboard.data(forPasteboardType: fileKey) else {
-          continue
+      if type == "file",
+         let chunkPrefix = entry["chunkKeyPrefix"] as? String,
+         let chunkCount = (entry["chunkCount"] as? NSNumber)?.intValue,
+         chunkCount > 0 {
+        let name = (entry["name"] as? String) ?? "shared_file.bin"
+        let mimeType = (entry["mimeType"] as? String) ?? "application/octet-stream"
+        guard let saved = persistChunkedPasteboardFile(
+          from: pasteboard,
+          chunkPrefix: chunkPrefix,
+          chunkCount: chunkCount,
+          fileName: name,
+          mimeType: mimeType
+        ) else {
+          return nil
+        }
+        results.append(saved)
+      } else if type == "file", let fileKey = entry["pasteboardFileKey"] as? String {
+        guard let fileData = readPasteboardChunkData(from: pasteboard, type: fileKey) else {
+          return nil
         }
         let name = (entry["name"] as? String) ?? "shared_file.bin"
         let mimeType = (entry["mimeType"] as? String) ?? "application/octet-stream"
@@ -494,12 +549,120 @@ class SceneDelegate: FlutterSceneDelegate {
     return results
   }
 
+  private static func persistChunkedPasteboardFile(
+    from pasteboard: UIPasteboard,
+    chunkPrefix: String,
+    chunkCount: Int,
+    fileName rawName: String,
+    mimeType: String
+  ) -> [String: Any]? {
+    cleanupOldIncomingCache()
+    guard let incomingDir = incomingCacheDirectory() else { return nil }
+    let fileName = sanitizeFileName(rawName, fallbackMimeType: mimeType)
+    let destUrl = incomingDir.appendingPathComponent(
+      "\(Int(Date().timeIntervalSince1970))_\(UUID().uuidString.prefix(8))_\(fileName)"
+    )
+
+    try? FileManager.default.removeItem(at: destUrl)
+    guard FileManager.default.createFile(atPath: destUrl.path, contents: nil),
+          let handle = try? FileHandle(forWritingTo: destUrl) else {
+      return nil
+    }
+
+    var writeSucceeded = true
+    for chunkIndex in 0..<chunkCount {
+      let chunkKey = "\(chunkPrefix).\(chunkIndex)"
+      let ok: Bool = autoreleasepool {
+        guard let chunkData = readPasteboardChunkData(from: pasteboard, type: chunkKey) else {
+          return false
+        }
+        if #available(iOS 13.4, *) {
+          do {
+            try handle.write(contentsOf: chunkData)
+          } catch {
+            return false
+          }
+        } else {
+          handle.write(chunkData)
+        }
+        return true
+      }
+      if !ok {
+        writeSucceeded = false
+        break
+      }
+    }
+
+    if #available(iOS 13.4, *) {
+      try? handle.close()
+    } else {
+      handle.closeFile()
+    }
+
+    guard writeSucceeded else {
+      try? FileManager.default.removeItem(at: destUrl)
+      return nil
+    }
+
+    let attrs = try? FileManager.default.attributesOfItem(atPath: destUrl.path)
+    let fileSize = attrs?[.size] as? Int64 ?? 0
+    return [
+      "type": "file",
+      "name": fileName,
+      "localPath": destUrl.path,
+      "mimeType": mimeType,
+      "size": fileSize
+    ]
+  }
+
+  private static func streamCopyIncomingFile(from sourceUrl: URL, to destUrl: URL) -> Bool {
+    guard let input = InputStream(url: sourceUrl),
+          let output = OutputStream(url: destUrl, append: false) else {
+      return false
+    }
+    input.open()
+    output.open()
+    defer {
+      input.close()
+      output.close()
+    }
+
+    let bufferSize = 1024 * 1024
+    var buffer = [UInt8](repeating: 0, count: bufferSize)
+    while input.hasBytesAvailable {
+      let bytesRead = input.read(&buffer, maxLength: bufferSize)
+      if bytesRead < 0 {
+        return false
+      }
+      if bytesRead == 0 {
+        break
+      }
+      var totalWritten = 0
+      while totalWritten < bytesRead {
+        let written = buffer.withUnsafeBytes { rawPtr -> Int in
+          guard let base = rawPtr.bindMemory(to: UInt8.self).baseAddress else { return -1 }
+          return output.write(base.advanced(by: totalWritten), maxLength: bytesRead - totalWritten)
+        }
+        if written <= 0 {
+          return false
+        }
+        totalWritten += written
+      }
+    }
+    return input.streamError == nil && output.streamError == nil
+  }
+
   private static func processIncomingFileUrl(_ url: URL) -> [String: Any]? {
     cleanupOldIncomingCache()
-    let accessing = url.startAccessingSecurityScopedResource()
+    let resolvedInitial = url.resolvingSymlinksInPath()
+    let accessingOriginal = url.startAccessingSecurityScopedResource()
+    let accessingResolved = resolvedInitial != url ? resolvedInitial.startAccessingSecurityScopedResource() : false
     defer {
-      if accessing {
+      if accessingOriginal {
         url.stopAccessingSecurityScopedResource()
+      }
+      if accessingResolved {
+        resolvedInitial.stopAccessingSecurityScopedResource()
       }
     }
 
@@ -529,29 +692,71 @@ class SceneDelegate: FlutterSceneDelegate {
       return nil
     }
 
-    let destinationUrl = incomingDir.appendingPathComponent("\(Int(Date().timeIntervalSince1970))_\(UUID().uuidString.prefix(8))_\(fileName)")
+    let sanitizedName = sanitizeFileName(fileName, fallbackMimeType: mimeType)
+    let destinationUrl = incomingDir.appendingPathComponent(
+      "\(Int(Date().timeIntervalSince1970))_\(UUID().uuidString.prefix(8))_\(sanitizedName)"
+    )
     try? fileManager.removeItem(at: destinationUrl)
 
-    do {
-      try fileManager.copyItem(at: url, to: destinationUrl)
-      let attributes = try fileManager.attributesOfItem(atPath: destinationUrl.path)
-      let fileSize = attributes[.size] as? Int64 ?? 0
-
-      return [
-        "type": "file",
-        "name": fileName,
-        "localPath": destinationUrl.path,
-        "mimeType": mimeType,
-        "size": fileSize
-      ]
-    } catch {
-      return [
-        "type": "file",
-        "name": fileName,
-        "localPath": url.path,
-        "mimeType": mimeType,
-        "size": 0
-      ]
+    var copied = false
+    var coordError: NSError?
+    let coordinator = NSFileCoordinator()
+    coordinator.coordinate(readingItemAt: url, options: .withoutChanges, error: &coordError) { coordinatedURL in
+      let sourceFile = coordinatedURL.resolvingSymlinksInPath()
+      do {
+        try fileManager.copyItem(at: sourceFile, to: destinationUrl)
+        let vals = try? destinationUrl.resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey])
+        if vals?.isSymbolicLink != true &&
+           vals?.isDirectory != true &&
+           fileManager.isReadableFile(atPath: destinationUrl.path) {
+          copied = true
+          return
+        }
+        try? fileManager.removeItem(at: destinationUrl)
+      } catch {
+        try? fileManager.removeItem(at: destinationUrl)
+      }
+      if streamCopyIncomingFile(from: sourceFile, to: destinationUrl) &&
+         fileManager.isReadableFile(atPath: destinationUrl.path) {
+        copied = true
+      } else {
+        try? fileManager.removeItem(at: destinationUrl)
+      }
     }
+
+    if !copied {
+      let sourceFile = url.resolvingSymlinksInPath()
+      if (try? fileManager.copyItem(at: sourceFile, to: destinationUrl)) != nil {
+        let vals = try? destinationUrl.resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey])
+        if vals?.isSymbolicLink != true &&
+           vals?.isDirectory != true &&
+           fileManager.isReadableFile(atPath: destinationUrl.path) {
+          copied = true
+        } else {
+          try? fileManager.removeItem(at: destinationUrl)
+        }
+      }
+      if !copied &&
+         streamCopyIncomingFile(from: sourceFile, to: destinationUrl) &&
+         fileManager.isReadableFile(atPath: destinationUrl.path) {
+        copied = true
+      }
+    }
+
+    guard copied else {
+      try? fileManager.removeItem(at: destinationUrl)
+      return nil
+    }
+
+    let attributes = try? fileManager.attributesOfItem(atPath: destinationUrl.path)
+    let fileSize = attributes?[.size] as? Int64 ?? 0
+
+    return [
+      "type": "file",
+      "name": sanitizedName,
+      "localPath": destinationUrl.path,
+      "mimeType": mimeType,
+      "size": fileSize
+    ]
   }
 }

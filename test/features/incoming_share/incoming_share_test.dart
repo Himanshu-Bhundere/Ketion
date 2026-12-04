@@ -1,13 +1,25 @@
+import 'dart:convert';
+
+import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:ketion/core/database/app_database.dart' hide Page, Block;
+import 'package:ketion/core/utils/logger.dart';
 import 'package:ketion/core/utils/mime_type_utils.dart';
+import 'package:ketion/core/utils/result.dart';
+import 'package:ketion/features/blocks/data/repositories/block_repository_impl.dart';
+import 'package:ketion/features/blocks/domain/entities/block.dart';
+import 'package:ketion/features/blocks/presentation/providers/block_providers.dart';
 import 'package:ketion/features/incoming_share/domain/models/incoming_share_item.dart';
 import 'package:ketion/features/incoming_share/presentation/providers/incoming_share_provider.dart';
 import 'package:ketion/features/incoming_share/presentation/widgets/incoming_share_note_picker.dart';
+import 'package:ketion/features/pages/data/repositories/page_repository_impl.dart';
 import 'package:ketion/features/pages/presentation/providers/page_providers.dart';
 import 'package:ketion/features/pages/domain/entities/page.dart' as entity;
+import 'package:ketion/features/sync/data/repositories/sync_queue_repository_impl.dart';
+import 'package:ketion/features/sync/presentation/providers/sync_providers.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -268,6 +280,144 @@ void main() {
         expect(attachedItems.length, 1);
         expect(attachedItems.first.name, 'photo.jpg');
         expect(find.byType(IncomingShareNotePicker), findsNothing);
+      },
+    );
+
+    test(
+      'importItemsToPages persists shared link as webLink block at end of selected note',
+      () async {
+        final db = AppDatabase.forTesting(NativeDatabase.memory());
+        addTearDown(db.close);
+        final syncQueue = SyncQueueRepositoryImpl(db);
+        final logger = AppLogger();
+        final pageRepo = PageRepositoryImpl(db, syncQueue, logger);
+        final blockRepo = BlockRepositoryImpl(db, syncQueue, logger);
+
+        final now = DateTime.now().toUtc();
+        await pageRepo.createPage(
+          entity.Page(
+            id: 'selected-note',
+            title: 'Selected Note',
+            createdAt: now,
+            updatedAt: now,
+          ),
+        );
+
+        final container = ProviderContainer(
+          overrides: [
+            appDatabaseProvider.overrideWithValue(db),
+            syncQueueRepositoryProvider.overrideWithValue(syncQueue),
+            pageRepositoryProvider.overrideWithValue(pageRepo),
+            blockRepositoryProvider.overrideWithValue(blockRepo),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        await container
+            .read(incomingShareCoordinatorProvider)
+            .importItemsToPages(
+          items: const [
+            IncomingShareItem(
+              type: IncomingShareType.link,
+              name: 'https://www.instagram.com/p/test123/',
+              url: 'https://www.instagram.com/p/test123/',
+            ),
+          ],
+          pageIds: const ['selected-note'],
+        );
+
+        final result = await blockRepo.getBlocksForPage('selected-note');
+        final blocks = (result as Success<List<Block>>).value;
+        final webLinkBlocks = blocks.where((b) => b.type == 'webLink').toList();
+
+        expect(webLinkBlocks.length, 1);
+        expect(
+          blocks.where((b) => b.type == 'web_link'),
+          isEmpty,
+        );
+        final decoded = jsonDecode(webLinkBlocks.first.data) as Map<String, dynamic>;
+        expect(decoded['url'], 'https://www.instagram.com/p/test123/');
+      },
+    );
+
+    testWidgets(
+      'handleIncomingItems refreshes allPagesProvider so newly created notes appear in picker',
+      (tester) async {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, (call) async => null);
+
+        final db = AppDatabase.forTesting(NativeDatabase.memory());
+        addTearDown(db.close);
+        final syncQueue = SyncQueueRepositoryImpl(db);
+        final logger = AppLogger();
+        final pageRepo = PageRepositoryImpl(db, syncQueue, logger);
+        final blockRepo = BlockRepositoryImpl(db, syncQueue, logger);
+
+        final now = DateTime.now().toUtc();
+        await pageRepo.createPage(
+          entity.Page(
+            id: 'initial-note',
+            title: 'Initial Note',
+            createdAt: now,
+            updatedAt: now,
+          ),
+        );
+
+        late BuildContext capturedContext;
+        late WidgetRef capturedRef;
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              appDatabaseProvider.overrideWithValue(db),
+              syncQueueRepositoryProvider.overrideWithValue(syncQueue),
+              pageRepositoryProvider.overrideWithValue(pageRepo),
+              blockRepositoryProvider.overrideWithValue(blockRepo),
+            ],
+            child: MaterialApp(
+              home: Scaffold(
+                body: Consumer(
+                  builder: (context, ref, _) {
+                    capturedContext = context;
+                    capturedRef = ref;
+                    return const SizedBox.shrink();
+                  },
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Warm allPagesProvider before the new note exists.
+        final initialPages = await capturedRef.read(allPagesProvider.future);
+        expect(initialPages.map((p) => p.title), ['Initial Note']);
+
+        // Create a brand new note in DB without manually invalidating allPagesProvider.
+        await pageRepo.createPage(
+          entity.Page(
+            id: 'brand-new-note',
+            title: 'Brand New Note',
+            createdAt: now,
+            updatedAt: now,
+          ),
+        );
+
+        await capturedRef.read(incomingShareCoordinatorProvider).handleIncomingItems(
+          capturedContext,
+          const [
+            IncomingShareItem(
+              type: IncomingShareType.link,
+              name: 'https://www.instagram.com/p/new/',
+              url: 'https://www.instagram.com/p/new/',
+            ),
+          ],
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byType(IncomingShareNotePicker), findsOneWidget);
+        expect(find.text('Initial Note'), findsOneWidget);
+        expect(find.text('Brand New Note'), findsOneWidget);
       },
     );
   });

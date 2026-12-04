@@ -113,6 +113,10 @@ class IncomingShareCoordinator {
       appRouter.go(Routes.notes);
     }
 
+    // Ensure the note picker always reflects newly created or renamed notes.
+    _ref.invalidate(allPagesProvider);
+    _ref.invalidate(recentPagesProvider);
+
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       final currentNavContext = rootNavigatorKey.currentContext ?? navContext;
       if (!currentNavContext.mounted) return;
@@ -189,11 +193,17 @@ class IncomingShareCoordinator {
 
       final mediaPicker = _ref.read(mediaPickerProvider);
       final blockRepository = _ref.read(blockRepositoryProvider);
+      _ref.invalidate(pageBlocksProvider(pageId));
       final existingBlocks =
           await _ref.read(pageBlocksProvider(pageId).future);
       double nextPosition = existingBlocks.isEmpty
           ? 1000.0
-          : (existingBlocks.last.position + 1000.0);
+          : (existingBlocks.fold<double>(
+                0.0,
+                (maxPos, block) =>
+                    block.position > maxPos ? block.position : maxPos,
+              ) +
+              1000.0);
 
       for (final item in items) {
         final now = DateTime.now().toUtc();
@@ -282,7 +292,12 @@ class IncomingShareCoordinator {
             updatedAt: now,
           );
 
-          await blockRepository.createBlock(block);
+          final createResult = await blockRepository.createBlock(block);
+          if (createResult is Error) {
+            throw StateError(
+              'Failed to create media block: ${createResult.failure.message}',
+            );
+          }
           nextPosition += 1000.0;
         } else if (item.type == IncomingShareType.link) {
           final url = item.url ?? item.name;
@@ -290,7 +305,7 @@ class IncomingShareCoordinator {
           final block = entity_block.Block(
             id: blockId,
             pageId: pageId,
-            type: 'web_link',
+            type: 'webLink',
             position: nextPosition,
             data: jsonEncode(dataModel.toJson()),
             version: 1,
@@ -299,7 +314,12 @@ class IncomingShareCoordinator {
             updatedAt: now,
           );
 
-          await blockRepository.createBlock(block);
+          final createResult = await blockRepository.createBlock(block);
+          if (createResult is Error) {
+            throw StateError(
+              'Failed to create webLink block: ${createResult.failure.message}',
+            );
+          }
           nextPosition += 1000.0;
         } else if (item.type == IncomingShareType.text) {
           final text = item.text ?? item.name;
@@ -318,7 +338,12 @@ class IncomingShareCoordinator {
             updatedAt: now,
           );
 
-          await blockRepository.createBlock(block);
+          final createResult = await blockRepository.createBlock(block);
+          if (createResult is Error) {
+            throw StateError(
+              'Failed to create text block: ${createResult.failure.message}',
+            );
+          }
           nextPosition += 1000.0;
         }
       }

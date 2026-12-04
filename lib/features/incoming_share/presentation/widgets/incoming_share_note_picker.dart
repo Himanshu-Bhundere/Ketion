@@ -72,6 +72,16 @@ class _IncomingShareNotePickerState
   bool _isAttaching = false;
 
   @override
+  void initState() {
+    super.initState();
+    Future.microtask(() {
+      if (mounted) {
+        ref.invalidate(allPagesProvider);
+      }
+    });
+  }
+
+  @override
   void dispose() {
     _searchController.dispose();
     super.dispose();

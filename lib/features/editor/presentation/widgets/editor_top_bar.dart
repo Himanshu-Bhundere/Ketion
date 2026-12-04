@@ -94,6 +94,9 @@ class EditorTopBar extends ConsumerWidget implements PreferredSizeWidget {
                           page.copyWith(isFavorite: !page.isFavorite);
                       await ref.read(updatePageUseCaseProvider)(updatedPage);
                       ref.invalidate(pageProvider(pageId));
+                      ref.invalidate(allPagesProvider);
+                      ref.invalidate(recentPagesProvider);
+                      ref.invalidate(favoritePagesProvider);
                       break;
                     case 'use_template':
                       final createUseCase = ref.read(createPageUseCaseProvider);
@@ -135,6 +138,7 @@ class EditorTopBar extends ConsumerWidget implements PreferredSizeWidget {
                       }
 
                       // ignore: unused_result
+                      ref.invalidate(allPagesProvider);
                       ref.invalidate(recentPagesProvider);
                       if (context.mounted) {
                         context.pushReplacement('/editor/${newPage.id}');
@@ -226,6 +230,7 @@ class EditorTopBar extends ConsumerWidget implements PreferredSizeWidget {
                     case 'move_to_trash':
                       final deleteUseCase = ref.read(deletePageUseCaseProvider);
                       await deleteUseCase(pageId);
+                      ref.invalidate(allPagesProvider);
                       ref.invalidate(recentPagesProvider);
                       ref.invalidate(favoritePagesProvider);
                       ref.invalidate(deletedPagesProvider);

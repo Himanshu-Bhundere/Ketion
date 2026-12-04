@@ -22,7 +22,8 @@ class EditablePageTitle extends StatefulWidget {
   State<EditablePageTitle> createState() => _EditablePageTitleState();
 }
 
-class _EditablePageTitleState extends State<EditablePageTitle> {
+class _EditablePageTitleState extends State<EditablePageTitle>
+    with WidgetsBindingObserver {
   late final TextEditingController _controller;
   late final FocusNode _focusNode;
   Timer? _debounce;
@@ -32,6 +33,7 @@ class _EditablePageTitleState extends State<EditablePageTitle> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _lastPersistedTitle = widget.page.title;
     _controller = TextEditingController(text: _lastPersistedTitle);
     _focusNode = FocusNode()
@@ -74,7 +76,17 @@ class _EditablePageTitleState extends State<EditablePageTitle> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached) {
+      unawaited(_flushTitle());
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _debounce?.cancel();
     final finalTitle = _controller.text;
     if (finalTitle != _lastPersistedTitle) {

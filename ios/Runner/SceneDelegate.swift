@@ -771,7 +771,7 @@ class SceneDelegate: FlutterSceneDelegate {
     }
 
     var copied = false
-    let coordinateCopy: (NSFileCoordinatorReadingOptions) -> Void = { options in
+    let coordinateCopy: (NSFileCoordinator.ReadingOptions) -> Void = { options in
       var coordError: NSError?
       let coordinator = NSFileCoordinator(filePresenter: nil)
       coordinator.coordinate(readingItemAt: url, options: options, error: &coordError) { coordinatedURL in

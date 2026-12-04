@@ -101,6 +101,7 @@ class _EditorPageState extends ConsumerState<EditorPage> {
           await ref.read(updatePageUseCaseProvider)(updatedPage);
       if (updateResult is Success<void>) {
         ref.invalidate(pageProvider(widget.pageId));
+        ref.invalidate(allPagesProvider);
         ref.invalidate(recentPagesProvider);
         ref.invalidate(favoritePagesProvider);
       }

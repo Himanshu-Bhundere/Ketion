@@ -18,6 +18,7 @@ class TrashPage extends ConsumerWidget {
     result.fold(
       (_) {
         ref.invalidate(deletedPagesProvider);
+        ref.invalidate(allPagesProvider);
         ref.invalidate(recentPagesProvider);
         ref.invalidate(favoritePagesProvider);
         if (context.mounted) {
@@ -75,6 +76,8 @@ class TrashPage extends ConsumerWidget {
       result.fold(
         (_) {
           ref.invalidate(deletedPagesProvider);
+          ref.invalidate(allPagesProvider);
+          ref.invalidate(recentPagesProvider);
           if (context.mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
               const SnackBar(content: Text('Note permanently deleted')),
@@ -123,6 +126,8 @@ class TrashPage extends ConsumerWidget {
       result.fold(
         (_) {
           ref.invalidate(deletedPagesProvider);
+          ref.invalidate(allPagesProvider);
+          ref.invalidate(recentPagesProvider);
           if (context.mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
               const SnackBar(content: Text('Trash emptied')),

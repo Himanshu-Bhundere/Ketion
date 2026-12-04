@@ -31,6 +31,7 @@ class _CreateActionSheetState extends ConsumerState<CreateActionSheet> {
     final result = await ref.read(createPageUseCaseProvider)(title: '');
     result.fold(
       (page) {
+        ref.invalidate(allPagesProvider);
         ref.invalidate(recentPagesProvider);
         ref.invalidate(favoritePagesProvider);
         ref.invalidate(pageProvider(page.id));
@@ -87,6 +88,7 @@ class _CreateActionSheetState extends ConsumerState<CreateActionSheet> {
 
               result.fold(
                 (page) {
+                  ref.invalidate(allPagesProvider);
                   ref.invalidate(recentPagesProvider);
                   ref.invalidate(favoritePagesProvider);
                   ref.invalidate(pageProvider(page.id));

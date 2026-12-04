@@ -1525,7 +1525,7 @@ class ShareViewController: UIViewController {
             return self.copyFileResolvingSymlinksAndPermissions(from: sourceFile, to: destURL)
         }
 
-        let attemptCoordinated: (NSFileCoordinatorReadingOptions) -> Void = { options in
+        let attemptCoordinated: (NSFileCoordinator.ReadingOptions) -> Void = { options in
             var coordError: NSError?
             let coordinator = NSFileCoordinator(filePresenter: nil)
             coordinator.coordinate(readingItemAt: url, options: options, error: &coordError) { coordinatedURL in

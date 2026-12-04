@@ -8,7 +8,7 @@ class PagePickerSheet extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final recentPagesAsync = ref.watch(recentPagesProvider);
+    final allPagesAsync = ref.watch(allPagesProvider);
 
     return Container(
       padding: const EdgeInsets.symmetric(vertical: 16),
@@ -28,7 +28,7 @@ class PagePickerSheet extends ConsumerWidget {
           ),
           const Divider(),
           Expanded(
-            child: recentPagesAsync.when(
+            child: allPagesAsync.when(
               data: (pages) {
                 if (pages.isEmpty) {
                   return const Center(

@@ -31,7 +31,7 @@ class _NotesPageState extends ConsumerState<NotesPage> {
 
   @override
   Widget build(BuildContext context) {
-    final recentPagesAsync = ref.watch(recentPagesProvider);
+    final allPagesAsync = ref.watch(allPagesProvider);
 
     return Scaffold(
       appBar: AppBar(
@@ -76,7 +76,7 @@ class _NotesPageState extends ConsumerState<NotesPage> {
           ),
         ],
       ),
-      body: recentPagesAsync.when(
+      body: allPagesAsync.when(
         data: (pages) {
           if (pages.isEmpty) {
             return Center(
@@ -198,7 +198,7 @@ class _NotesPageState extends ConsumerState<NotesPage> {
               const Text('Something went wrong', style: AppTypography.title),
               const SizedBox(height: AppSpacing.sm),
               FilledButton.icon(
-                onPressed: () => ref.invalidate(recentPagesProvider),
+                onPressed: () => ref.invalidate(allPagesProvider),
                 icon: const Icon(Icons.refresh),
                 label: const Text('Try Again'),
               ),

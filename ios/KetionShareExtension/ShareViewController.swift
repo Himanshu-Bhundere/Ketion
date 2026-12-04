@@ -27,8 +27,19 @@ class ShareViewController: UIViewController {
     private var activityIndicator: UIActivityIndicatorView!
     private let syncQueue = DispatchQueue(label: "com.example.ketion.share_sync")
     private var stagedTempFileURLs: [URL] = []
+    private var failureDiagnostics: [String] = []
     private var hasStartedProcessing = false
     private var didCompleteExtension = false
+
+    private func recordFailureDiagnostic(_ message: String) {
+        let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        syncQueue.sync {
+            if !failureDiagnostics.contains(trimmed) && failureDiagnostics.count < 6 {
+                failureDiagnostics.append(trimmed)
+            }
+        }
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -53,6 +64,7 @@ class ShareViewController: UIViewController {
     }
 
     private func processIncomingShare() {
+        syncQueue.sync { failureDiagnostics.removeAll() }
         guard let items = extensionContext?.inputItems as? [NSExtensionItem] else {
             completeExtension()
             return
@@ -82,6 +94,8 @@ class ShareViewController: UIViewController {
                             UTType.video.identifier,
                             UTType.audiovisualContent.identifier,
                             UTType.fileURL.identifier,
+                            UTType.data.identifier,
+                            UTType.item.identifier,
                         ]
                     )
                     loadFileOrDataFromCandidates(
@@ -102,7 +116,15 @@ class ShareViewController: UIViewController {
                     let candidates = candidateTypeIdentifiers(
                         for: provider,
                         matching: [.image],
-                        fallbacks: [UTType.image.identifier, UTType.fileURL.identifier]
+                        fallbacks: [
+                            "public.heic",
+                            UTType.jpeg.identifier,
+                            UTType.png.identifier,
+                            UTType.image.identifier,
+                            UTType.fileURL.identifier,
+                            UTType.data.identifier,
+                            UTType.item.identifier,
+                        ]
                     )
                     loadImageFromCandidates(
                         provider: provider,
@@ -124,7 +146,12 @@ class ShareViewController: UIViewController {
                     let companionExt = concreteIds.lazy
                         .compactMap { UTType($0)?.preferredFilenameExtension }
                         .first
-                    let candidateIds = concreteIds + [UTType.fileURL.identifier]
+                    var candidateIds = concreteIds + [UTType.fileURL.identifier]
+                    for genericId in [UTType.data.identifier, UTType.item.identifier] {
+                        if provider.hasItemConformingToTypeIdentifier(genericId) && !candidateIds.contains(genericId) {
+                            candidateIds.append(genericId)
+                        }
+                    }
                     loadFileOrDataFromCandidates(
                         provider: provider,
                         typeIds: candidateIds,
@@ -351,64 +378,132 @@ class ShareViewController: UIViewController {
         if isURLReferenceTypeIdentifier(typeId) {
             // Never treat raw bytes from public.file-url / public.url as file contents;
             // only resolve and copy the referenced file URL (or extract a web link).
-            provider.loadItem(forTypeIdentifier: typeId, options: nil) { [weak self] data, _ in
+            let tryFileRefRepresentations = { [weak self] in
                 guard let self = self else {
                     completion(nil)
                     return
                 }
+                guard typeId == UTType.fileURL.identifier else {
+                    completion(nil)
+                    return
+                }
+                provider.loadInPlaceFileRepresentation(forTypeIdentifier: typeId) { [weak self] inPlaceURL, _, inPlaceErr in
+                    guard let self = self else {
+                        completion(nil)
+                        return
+                    }
+                    if let inPlaceErr = inPlaceErr {
+                        self.recordFailureDiagnostic("\(typeId) inPlace: \(inPlaceErr.localizedDescription)")
+                    }
+                    if let inPlaceURL = inPlaceURL,
+                       let itemMap = self.copyFileToAppGroup(
+                           url: inPlaceURL,
+                           typeId: typeId,
+                           fallbackExtension: fallbackExtension,
+                           suggestedName: suggestedName,
+                           coordinateFileAccess: true
+                       ) {
+                        completion(itemMap)
+                        return
+                    }
+                    provider.loadFileRepresentation(forTypeIdentifier: typeId) { [weak self] tempURL, fileErr in
+                        guard let self = self else {
+                            completion(nil)
+                            return
+                        }
+                        if let fileErr = fileErr {
+                            self.recordFailureDiagnostic("\(typeId) fileRep: \(fileErr.localizedDescription)")
+                        }
+                        if let tempURL = tempURL,
+                           let itemMap = self.copyFileToAppGroup(
+                               url: tempURL,
+                               typeId: typeId,
+                               fallbackExtension: fallbackExtension,
+                               suggestedName: suggestedName,
+                               coordinateFileAccess: true
+                           ) {
+                            completion(itemMap)
+                            return
+                        }
+                        completion(nil)
+                    }
+                }
+            }
+
+            provider.loadItem(forTypeIdentifier: typeId, options: nil) { [weak self] data, loadErr in
+                guard let self = self else {
+                    completion(nil)
+                    return
+                }
+                if let loadErr = loadErr {
+                    self.recordFailureDiagnostic("\(typeId) item: \(loadErr.localizedDescription)")
+                }
                 if let url = data as? URL {
                     if url.isFileURL {
-                        completion(self.copyFileToAppGroup(
+                        if let itemMap = self.copyFileToAppGroup(
                             url: url,
                             typeId: typeId,
                             fallbackExtension: fallbackExtension,
                             suggestedName: suggestedName,
                             coordinateFileAccess: true
-                        ))
+                        ) {
+                            completion(itemMap)
+                            return
+                        }
                     } else if let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" {
                         completion([
                             "type": "link",
                             "name": url.absoluteString,
                             "url": url.absoluteString
                         ])
-                    } else {
-                        completion(nil)
+                        return
                     }
-                    return
-                }
-                if let rawData = data as? Data,
-                   let parsedUrl = self.parseFileOrWebURL(from: rawData) {
+                } else if let rawData = data as? Data,
+                          let parsedUrl = self.parseFileOrWebURL(from: rawData) {
                     if parsedUrl.isFileURL {
-                        completion(self.copyFileToAppGroup(
+                        if let itemMap = self.copyFileToAppGroup(
                             url: parsedUrl,
                             typeId: typeId,
                             fallbackExtension: fallbackExtension,
                             suggestedName: suggestedName,
                             coordinateFileAccess: true
-                        ))
+                        ) {
+                            completion(itemMap)
+                            return
+                        }
                     } else if let scheme = parsedUrl.scheme?.lowercased(), scheme == "http" || scheme == "https" {
                         completion([
                             "type": "link",
                             "name": parsedUrl.absoluteString,
                             "url": parsedUrl.absoluteString
                         ])
-                    } else {
-                        completion(nil)
+                        return
                     }
-                    return
-                }
-                if let text = data as? String {
+                } else if let text = data as? String {
                     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
                     if trimmed.lowercased().hasPrefix("file://"),
                        let fileUrl = URL(string: trimmed),
-                       fileUrl.isFileURL {
-                        completion(self.copyFileToAppGroup(
-                            url: fileUrl,
-                            typeId: typeId,
-                            fallbackExtension: fallbackExtension,
-                            suggestedName: suggestedName,
-                            coordinateFileAccess: true
-                        ))
+                       fileUrl.isFileURL,
+                       let itemMap = self.copyFileToAppGroup(
+                           url: fileUrl,
+                           typeId: typeId,
+                           fallbackExtension: fallbackExtension,
+                           suggestedName: suggestedName,
+                           coordinateFileAccess: true
+                       ) {
+                        completion(itemMap)
+                        return
+                    }
+                    if trimmed.hasPrefix("/"),
+                       FileManager.default.fileExists(atPath: trimmed),
+                       let itemMap = self.copyFileToAppGroup(
+                           url: URL(fileURLWithPath: trimmed),
+                           typeId: typeId,
+                           fallbackExtension: fallbackExtension,
+                           suggestedName: suggestedName,
+                           coordinateFileAccess: true
+                       ) {
+                        completion(itemMap)
                         return
                     }
                     if trimmed.lowercased().hasPrefix("http://") || trimmed.lowercased().hasPrefix("https://") {
@@ -416,7 +511,7 @@ class ShareViewController: UIViewController {
                         return
                     }
                 }
-                completion(nil)
+                tryFileRefRepresentations()
             }
             return
         }
@@ -426,8 +521,15 @@ class ShareViewController: UIViewController {
                 completion(nil)
                 return
             }
-            provider.loadDataRepresentation(forTypeIdentifier: typeId) { [weak self] rawData, _ in
-                guard let self = self, let rawData = rawData, !rawData.isEmpty else {
+            provider.loadDataRepresentation(forTypeIdentifier: typeId) { [weak self] rawData, dataErr in
+                guard let self = self else {
+                    completion(nil)
+                    return
+                }
+                if let dataErr = dataErr {
+                    self.recordFailureDiagnostic("\(typeId) dataRep: \(dataErr.localizedDescription)")
+                }
+                guard let rawData = rawData, !rawData.isEmpty else {
                     completion(nil)
                     return
                 }
@@ -445,10 +547,13 @@ class ShareViewController: UIViewController {
                 completion(nil)
                 return
             }
-            provider.loadItem(forTypeIdentifier: typeId, options: nil) { [weak self] data, _ in
+            provider.loadItem(forTypeIdentifier: typeId, options: nil) { [weak self] data, loadErr in
                 guard let self = self else {
                     completion(nil)
                     return
+                }
+                if let loadErr = loadErr {
+                    self.recordFailureDiagnostic("\(typeId) item: \(loadErr.localizedDescription)")
                 }
 
                 if let url = data as? URL {
@@ -491,6 +596,33 @@ class ShareViewController: UIViewController {
                         completion(itemMap)
                         return
                     }
+                    self.exportAVAssetToAppGroup(
+                        avAsset,
+                        typeId: typeId,
+                        fallbackExtension: fallbackExtension ?? "mov",
+                        suggestedName: suggestedName
+                    ) { exported in
+                        if let exported = exported {
+                            completion(exported)
+                        } else {
+                            tryDataRepresentation()
+                        }
+                    }
+                    return
+                } else if let avAsset = data as? AVAsset {
+                    self.exportAVAssetToAppGroup(
+                        avAsset,
+                        typeId: typeId,
+                        fallbackExtension: fallbackExtension ?? "mov",
+                        suggestedName: suggestedName
+                    ) { exported in
+                        if let exported = exported {
+                            completion(exported)
+                        } else {
+                            tryDataRepresentation()
+                        }
+                    }
+                    return
                 } else if let image = data as? UIImage {
                     let encoded: (Data, String)? = autoreleasepool {
                         if let jpeg = image.jpegData(compressionQuality: 0.92) {
@@ -524,12 +656,13 @@ class ShareViewController: UIViewController {
                         completion(itemMap)
                         return
                     }
-                    if let itemMap = self.writeDataToAppGroup(
-                        rawData,
-                        typeId: typeId,
-                        fallbackExtension: fallbackExtension,
-                        suggestedName: suggestedName
-                    ) {
+                    if !rawData.isEmpty,
+                       let itemMap = self.writeDataToAppGroup(
+                           rawData,
+                           typeId: typeId,
+                           fallbackExtension: fallbackExtension,
+                           suggestedName: suggestedName
+                       ) {
                         completion(itemMap)
                         return
                     }
@@ -547,10 +680,13 @@ class ShareViewController: UIViewController {
                 completion(nil)
                 return
             }
-            provider.loadInPlaceFileRepresentation(forTypeIdentifier: typeId) { [weak self] inPlaceURL, _, _ in
+            provider.loadInPlaceFileRepresentation(forTypeIdentifier: typeId) { [weak self] inPlaceURL, _, inPlaceErr in
                 guard let self = self else {
                     completion(nil)
                     return
+                }
+                if let inPlaceErr = inPlaceErr {
+                    self.recordFailureDiagnostic("\(typeId) inPlace: \(inPlaceErr.localizedDescription)")
                 }
                 if let inPlaceURL = inPlaceURL,
                    let itemMap = self.copyFileToAppGroup(
@@ -567,10 +703,13 @@ class ShareViewController: UIViewController {
             }
         }
 
-        provider.loadFileRepresentation(forTypeIdentifier: typeId) { [weak self] temporaryURL, _ in
+        provider.loadFileRepresentation(forTypeIdentifier: typeId) { [weak self] temporaryURL, fileErr in
             guard let self = self else {
                 completion(nil)
                 return
+            }
+            if let fileErr = fileErr {
+                self.recordFailureDiagnostic("\(typeId) fileRep: \(fileErr.localizedDescription)")
             }
 
             if let temporaryURL = temporaryURL,
@@ -598,8 +737,15 @@ class ShareViewController: UIViewController {
     ) {
         guard index < typeIds.count else {
             if provider.canLoadObject(ofClass: UIImage.self) {
-                provider.loadObject(ofClass: UIImage.self) { [weak self] object, _ in
-                    guard let self = self, let image = object as? UIImage else {
+                provider.loadObject(ofClass: UIImage.self) { [weak self] object, objErr in
+                    guard let self = self else {
+                        completion(nil)
+                        return
+                    }
+                    if let objErr = objErr {
+                        self.recordFailureDiagnostic("UIImage loadObject: \(objErr.localizedDescription)")
+                    }
+                    guard let image = object as? UIImage else {
                         completion(nil)
                         return
                     }
@@ -669,8 +815,15 @@ class ShareViewController: UIViewController {
                 completion(nil)
                 return
             }
-            provider.loadDataRepresentation(forTypeIdentifier: typeId) { [weak self] rawData, _ in
-                guard let self = self, let rawData = rawData, !rawData.isEmpty else {
+            provider.loadDataRepresentation(forTypeIdentifier: typeId) { [weak self] rawData, dataErr in
+                guard let self = self else {
+                    completion(nil)
+                    return
+                }
+                if let dataErr = dataErr {
+                    self.recordFailureDiagnostic("\(typeId) dataRep: \(dataErr.localizedDescription)")
+                }
+                guard let rawData = rawData, !rawData.isEmpty else {
                     completion(nil)
                     return
                 }
@@ -689,14 +842,28 @@ class ShareViewController: UIViewController {
                 completion(nil)
                 return
             }
-            provider.loadItem(forTypeIdentifier: typeId, options: nil) { [weak self] data, _ in
+            provider.loadItem(forTypeIdentifier: typeId, options: nil) { [weak self] data, loadErr in
                 guard let self = self else {
                     completion(nil)
                     return
                 }
+                if let loadErr = loadErr {
+                    self.recordFailureDiagnostic("\(typeId) item: \(loadErr.localizedDescription)")
+                }
                 if let url = data as? URL,
                    let itemMap = self.copyFileToAppGroup(
                        url: url,
+                       typeId: typeId,
+                       fallbackExtension: "jpg",
+                       suggestedName: suggestedName,
+                       coordinateFileAccess: true
+                   ) {
+                    completion(itemMap)
+                    return
+                }
+                if let avAsset = data as? AVURLAsset,
+                   let itemMap = self.copyFileToAppGroup(
+                       url: avAsset.url,
                        typeId: typeId,
                        fallbackExtension: "jpg",
                        suggestedName: suggestedName,
@@ -762,10 +929,13 @@ class ShareViewController: UIViewController {
                 completion(nil)
                 return
             }
-            provider.loadInPlaceFileRepresentation(forTypeIdentifier: typeId) { [weak self] inPlaceURL, _, _ in
+            provider.loadInPlaceFileRepresentation(forTypeIdentifier: typeId) { [weak self] inPlaceURL, _, inPlaceErr in
                 guard let self = self else {
                     completion(nil)
                     return
+                }
+                if let inPlaceErr = inPlaceErr {
+                    self.recordFailureDiagnostic("\(typeId) inPlace: \(inPlaceErr.localizedDescription)")
                 }
                 if let url = inPlaceURL,
                    let itemMap = self.copyFileToAppGroup(
@@ -782,10 +952,13 @@ class ShareViewController: UIViewController {
             }
         }
 
-        provider.loadFileRepresentation(forTypeIdentifier: typeId) { [weak self] tempUrl, _ in
+        provider.loadFileRepresentation(forTypeIdentifier: typeId) { [weak self] tempUrl, fileErr in
             guard let self = self else {
                 completion(nil)
                 return
+            }
+            if let fileErr = fileErr {
+                self.recordFailureDiagnostic("\(typeId) fileRep: \(fileErr.localizedDescription)")
             }
             if let url = tempUrl,
                let itemMap = self.copyFileToAppGroup(
@@ -940,6 +1113,17 @@ class ShareViewController: UIViewController {
     }
 
     private func parseFileOrWebURL(from rawData: Data) -> URL? {
+        var isStale = false
+        if let bookmarkedUrl = try? URL(
+            resolvingBookmarkData: rawData,
+            options: [],
+            relativeTo: nil,
+            bookmarkDataIsStale: &isStale
+        ),
+           let scheme = bookmarkedUrl.scheme?.lowercased(),
+           scheme == "file" || scheme == "http" || scheme == "https" {
+            return bookmarkedUrl
+        }
         if let parsedUrl = URL(dataRepresentation: rawData, relativeTo: nil),
            let scheme = parsedUrl.scheme?.lowercased(),
            scheme == "file" || scheme == "http" || scheme == "https" {
@@ -947,11 +1131,15 @@ class ShareViewController: UIViewController {
         }
         if let str = String(data: rawData, encoding: .utf8)?
             .trimmingCharacters(in: .whitespacesAndNewlines),
-           !str.isEmpty,
-           let parsedUrl = URL(string: str),
-           let scheme = parsedUrl.scheme?.lowercased(),
-           scheme == "file" || scheme == "http" || scheme == "https" {
-            return parsedUrl
+           !str.isEmpty {
+            if let parsedUrl = URL(string: str),
+               let scheme = parsedUrl.scheme?.lowercased(),
+               scheme == "file" || scheme == "http" || scheme == "https" {
+                return parsedUrl
+            }
+            if str.hasPrefix("/") {
+                return URL(fileURLWithPath: str)
+            }
         }
         return nil
     }
@@ -1022,40 +1210,108 @@ class ShareViewController: UIViewController {
     }
 
     private func resolveReadableSourceFile(at url: URL, typeId: String?, fallbackExtension: String?) -> URL? {
+        // Preserve the original URL instance first so any OS sandbox security-scoped token remains intact.
+        let directValues = try? url.resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey])
+        if directValues?.isSymbolicLink != true,
+           FileManager.default.fileExists(atPath: url.path) {
+            if directValues?.isDirectory != true {
+                return url
+            }
+            if let extracted = pickBestFileFromBundleDirectory(url, typeId: typeId, fallbackExtension: fallbackExtension) {
+                return extracted
+            }
+        }
+
         var isDir: ObjCBool = false
         let resolved = url.resolvingSymlinksInPath()
         if FileManager.default.fileExists(atPath: resolved.path, isDirectory: &isDir) {
             if !isDir.boolValue {
                 return resolved
             }
-            // Handle bundle packages such as Apple Live Photo (.pvt) by picking the media file inside.
-            if let children = try? FileManager.default.contentsOfDirectory(
-                at: resolved,
-                includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey],
-                options: [.skipsHiddenFiles]
-            ) {
-                let targetExt = (typeId.flatMap { UTType($0)?.preferredFilenameExtension } ?? fallbackExtension)?.lowercased()
-                let regularFiles = children.filter { child in
-                    (try? child.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
-                }
-                if let targetExt = targetExt,
-                   let exact = regularFiles.first(where: { $0.pathExtension.lowercased() == targetExt }) {
-                    return exact
-                }
-                if let largest = regularFiles.max(by: { a, b in
-                    let sa = (try? a.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-                    let sb = (try? b.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-                    return sa < sb
-                }) {
-                    return largest
-                }
+            if let extracted = pickBestFileFromBundleDirectory(resolved, typeId: typeId, fallbackExtension: fallbackExtension) {
+                return extracted
             }
-            return nil
         }
+
         if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), !isDir.boolValue {
             return url
         }
         return nil
+    }
+
+    private func pickBestFileFromBundleDirectory(_ directory: URL, typeId: String?, fallbackExtension: String?) -> URL? {
+        // Handle bundle packages such as Apple Live Photo (.pvt) by picking the media file inside.
+        guard let children = try? FileManager.default.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            return nil
+        }
+        let targetExt = (typeId.flatMap { UTType($0)?.preferredFilenameExtension } ?? fallbackExtension)?.lowercased()
+        let regularFiles = children.filter { child in
+            (try? child.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+        }
+        if let targetExt = targetExt,
+           let exact = regularFiles.first(where: { $0.pathExtension.lowercased() == targetExt }) {
+            return exact
+        }
+        return regularFiles.max { a, b in
+            let sa = (try? a.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+            let sb = (try? b.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+            return sa < sb
+        }
+    }
+
+    private func streamCopyViaFileHandle(from sourceUrl: URL, to destUrl: URL) -> Bool {
+        try? FileManager.default.removeItem(at: destUrl)
+        guard FileManager.default.createFile(atPath: destUrl.path, contents: nil),
+              let reader = try? FileHandle(forReadingFrom: sourceUrl),
+              let writer = try? FileHandle(forWritingTo: destUrl) else {
+            try? FileManager.default.removeItem(at: destUrl)
+            return false
+        }
+        defer {
+            if #available(iOS 13.4, *) {
+                try? reader.close()
+                try? writer.close()
+            } else {
+                reader.closeFile()
+                writer.closeFile()
+            }
+        }
+
+        let chunkSize = 1024 * 1024
+        while true {
+            let ok: Bool? = autoreleasepool {
+                if #available(iOS 13.4, *) {
+                    do {
+                        guard let data = try reader.read(upToCount: chunkSize), !data.isEmpty else {
+                            return nil
+                        }
+                        try writer.write(contentsOf: data)
+                        return true
+                    } catch {
+                        return false
+                    }
+                } else {
+                    let data = reader.readData(ofLength: chunkSize)
+                    if data.isEmpty {
+                        return nil
+                    }
+                    writer.write(data)
+                    return true
+                }
+            }
+            if ok == false {
+                try? FileManager.default.removeItem(at: destUrl)
+                return false
+            }
+            if ok == nil {
+                break
+            }
+        }
+        return true
     }
 
     private func streamCopyFile(from sourceUrl: URL, to destUrl: URL) -> Bool {
@@ -1096,28 +1352,129 @@ class ShareViewController: UIViewController {
     }
 
     private func copyFileResolvingSymlinksAndPermissions(from sourceUrl: URL, to destUrl: URL) -> Bool {
-        if FileManager.default.fileExists(atPath: destUrl.path) {
-            try? FileManager.default.removeItem(at: destUrl)
-        }
-        do {
-            try FileManager.default.copyItem(at: sourceUrl, to: destUrl)
-            let vals = try? destUrl.resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey])
-            if vals?.isSymbolicLink != true &&
-                vals?.isDirectory != true &&
+        let tryCopySingleCandidate: (URL) -> Bool = { candidate in
+            if FileManager.default.fileExists(atPath: destUrl.path) {
+                try? FileManager.default.removeItem(at: destUrl)
+            }
+            do {
+                try FileManager.default.copyItem(at: candidate, to: destUrl)
+                let vals = try? destUrl.resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey])
+                if vals?.isSymbolicLink != true &&
+                    vals?.isDirectory != true &&
+                    FileManager.default.isReadableFile(atPath: destUrl.path) {
+                    return true
+                }
+                try? FileManager.default.removeItem(at: destUrl)
+            } catch {
+                self.recordFailureDiagnostic("copyItem(\(candidate.lastPathComponent)): \(error.localizedDescription)")
+                try? FileManager.default.removeItem(at: destUrl)
+            }
+
+            if self.streamCopyFile(from: candidate, to: destUrl) &&
                 FileManager.default.isReadableFile(atPath: destUrl.path) {
                 return true
             }
             try? FileManager.default.removeItem(at: destUrl)
-        } catch {
+
+            if self.streamCopyViaFileHandle(from: candidate, to: destUrl) &&
+                FileManager.default.isReadableFile(atPath: destUrl.path) {
+                return true
+            }
             try? FileManager.default.removeItem(at: destUrl)
+
+            let size = (try? candidate.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+            if size <= 32 * 1024 * 1024,
+               let data = try? Data(contentsOf: candidate, options: [.mappedIfSafe, .uncached]),
+               (try? data.write(to: destUrl, options: .atomic)) != nil,
+               FileManager.default.isReadableFile(atPath: destUrl.path) {
+                return true
+            }
+            try? FileManager.default.removeItem(at: destUrl)
+            return false
         }
 
-        if streamCopyFile(from: sourceUrl, to: destUrl) &&
-            FileManager.default.isReadableFile(atPath: destUrl.path) {
+        if tryCopySingleCandidate(sourceUrl) {
             return true
         }
-        try? FileManager.default.removeItem(at: destUrl)
+        let resolvedFallback = sourceUrl.resolvingSymlinksInPath()
+        if resolvedFallback != sourceUrl {
+            let scopedFallback = resolvedFallback.startAccessingSecurityScopedResource()
+            defer {
+                if scopedFallback { resolvedFallback.stopAccessingSecurityScopedResource() }
+            }
+            if tryCopySingleCandidate(resolvedFallback) {
+                return true
+            }
+        }
         return false
+    }
+
+    private func exportAVAssetToAppGroup(
+        _ asset: AVAsset,
+        typeId: String,
+        fallbackExtension: String,
+        suggestedName: String?,
+        completion: @escaping ([String: Any]?) -> Void
+    ) {
+        let staging = stagingDirectoryURL()
+        try? FileManager.default.createDirectory(at: staging.directory, withIntermediateDirectories: true, attributes: nil)
+
+        let ext = fallbackExtension.isEmpty ? "mov" : fallbackExtension
+        let rawSuggested = (suggestedName as NSString?)?.lastPathComponent
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        var baseName = (!rawSuggested.isEmpty && rawSuggested != "/")
+            ? (rawSuggested as NSString).deletingPathExtension
+            : "shared_video"
+        if baseName.isEmpty { baseName = "shared_video" }
+        let fileName = "\(baseName).\(ext)"
+        let uniquePrefix = "\(Int(Date().timeIntervalSince1970))_\(UUID().uuidString.prefix(8))"
+        let destURL = staging.directory.appendingPathComponent("\(uniquePrefix)_\(fileName)")
+        try? FileManager.default.removeItem(at: destURL)
+
+        let preset = AVAssetExportSession.exportPresets(compatibleWith: asset).contains(AVAssetExportPresetPassthrough)
+            ? AVAssetExportPresetPassthrough
+            : AVAssetExportPresetHighestQuality
+        guard let exporter = AVAssetExportSession(asset: asset, presetName: preset) else {
+            recordFailureDiagnostic("AVAssetExportSession init failed for \(typeId)")
+            completion(nil)
+            return
+        }
+        let targetFileType: AVFileType = ext.lowercased() == "mp4" ? .mp4 : .mov
+        if exporter.supportedFileTypes.contains(targetFileType) {
+            exporter.outputFileType = targetFileType
+        } else if let firstSupported = exporter.supportedFileTypes.first {
+            exporter.outputFileType = firstSupported
+        } else {
+            recordFailureDiagnostic("AVAssetExportSession has no supportedFileTypes")
+            completion(nil)
+            return
+        }
+        exporter.outputURL = destURL
+        exporter.shouldOptimizeForNetworkUse = true
+        exporter.exportAsynchronously { [weak self] in
+            guard let self = self else {
+                completion(nil)
+                return
+            }
+            guard exporter.status == .completed else {
+                self.recordFailureDiagnostic("AVAssetExport failed: \(exporter.error?.localizedDescription ?? String(exporter.status.rawValue))")
+                try? FileManager.default.removeItem(at: destURL)
+                completion(nil)
+                return
+            }
+            if staging.isTemporary {
+                self.syncQueue.sync { self.stagedTempFileURLs.append(destURL) }
+            }
+            let attributes = try? FileManager.default.attributesOfItem(atPath: destURL.path)
+            let fileSize = attributes?[.size] as? Int64 ?? 0
+            completion([
+                "type": "file",
+                "name": fileName,
+                "localPath": destURL.path,
+                "mimeType": destURL.mimeType(fallbackTypeId: typeId),
+                "size": fileSize
+            ])
+        }
     }
 
     private func copyFileToAppGroup(
@@ -1127,15 +1484,10 @@ class ShareViewController: UIViewController {
         suggestedName: String? = nil,
         coordinateFileAccess: Bool = false
     ) -> [String: Any]? {
-        let resolvedInitial = url.resolvingSymlinksInPath()
         let isSecurityScopedOriginal = url.startAccessingSecurityScopedResource()
-        let isSecurityScopedResolved = resolvedInitial != url ? resolvedInitial.startAccessingSecurityScopedResource() : false
         defer {
             if isSecurityScopedOriginal {
                 url.stopAccessingSecurityScopedResource()
-            }
-            if isSecurityScopedResolved {
-                resolvedInitial.stopAccessingSecurityScopedResource()
             }
         }
 
@@ -1152,37 +1504,17 @@ class ShareViewController: UIViewController {
         var destURL = staging.directory.appendingPathComponent("\(uniquePrefix)_\(fileName)")
 
         var copied = false
-        if coordinateFileAccess {
-            var coordError: NSError?
-            let coordinator = NSFileCoordinator()
-            coordinator.coordinate(readingItemAt: url, options: .withoutChanges, error: &coordError) { coordinatedURL in
-                if let sourceFile = self.resolveReadableSourceFile(
-                    at: coordinatedURL,
-                    typeId: typeId,
-                    fallbackExtension: fallbackExtension
-                ) {
-                    if sourceFile != coordinatedURL {
-                        fileName = self.sanitizedDisplayFileName(
-                            from: sourceFile,
-                            typeId: typeId,
-                            fallbackExtension: fallbackExtension,
-                            suggestedName: suggestedName
-                        )
-                        destURL = staging.directory.appendingPathComponent("\(uniquePrefix)_\(fileName)")
-                    }
-                    copied = self.copyFileResolvingSymlinksAndPermissions(from: sourceFile, to: destURL)
-                }
-            }
-        }
 
-        if !copied,
-           let sourceFile = resolveReadableSourceFile(
-               at: url,
-               typeId: typeId,
-               fallbackExtension: fallbackExtension
-           ) {
-            if sourceFile != url {
-                fileName = sanitizedDisplayFileName(
+        let attemptDirect: (URL) -> Bool = { candidate in
+            guard let sourceFile = self.resolveReadableSourceFile(
+                at: candidate,
+                typeId: typeId,
+                fallbackExtension: fallbackExtension
+            ) else {
+                return false
+            }
+            if sourceFile != candidate {
+                fileName = self.sanitizedDisplayFileName(
                     from: sourceFile,
                     typeId: typeId,
                     fallbackExtension: fallbackExtension,
@@ -1190,7 +1522,42 @@ class ShareViewController: UIViewController {
                 )
                 destURL = staging.directory.appendingPathComponent("\(uniquePrefix)_\(fileName)")
             }
-            copied = copyFileResolvingSymlinksAndPermissions(from: sourceFile, to: destURL)
+            return self.copyFileResolvingSymlinksAndPermissions(from: sourceFile, to: destURL)
+        }
+
+        let attemptCoordinated: (NSFileCoordinatorReadingOptions) -> Void = { options in
+            var coordError: NSError?
+            let coordinator = NSFileCoordinator(filePresenter: nil)
+            coordinator.coordinate(readingItemAt: url, options: options, error: &coordError) { coordinatedURL in
+                let scopedCoord = coordinatedURL.startAccessingSecurityScopedResource()
+                defer {
+                    if scopedCoord { coordinatedURL.stopAccessingSecurityScopedResource() }
+                }
+                if attemptDirect(coordinatedURL) {
+                    copied = true
+                }
+            }
+            if let coordError = coordError {
+                self.recordFailureDiagnostic("NSFileCoordinator: \(coordError.localizedDescription)")
+            }
+        }
+
+        if coordinateFileAccess {
+            attemptCoordinated(.withoutChanges)
+            if !copied {
+                attemptCoordinated([])
+            }
+            if !copied {
+                copied = attemptDirect(url)
+            }
+        } else {
+            copied = attemptDirect(url)
+            if !copied {
+                attemptCoordinated(.withoutChanges)
+            }
+            if !copied {
+                attemptCoordinated([])
+            }
         }
 
         guard copied else {
@@ -1786,9 +2153,13 @@ class ShareViewController: UIViewController {
 
     private func presentUnreadableAttachmentAlert() {
         activityIndicator.stopAnimating()
+        let diagnostics = syncQueue.sync { failureDiagnostics.joined(separator: "; ") }
+        let message = diagnostics.isEmpty
+            ? "Ketion could not read the selected item. If it is stored in iCloud or another provider, download it first and try again."
+            : "Ketion could not read the selected item. If it is stored in iCloud or another provider, download it first and try again.\n\nDetails: \(diagnostics)"
         let alert = UIAlertController(
             title: "Unable to Share File",
-            message: "Ketion could not read the selected item. If it is stored in iCloud or another provider, download it first and try again.",
+            message: message,
             preferredStyle: .alert
         )
         alert.addAction(UIAlertAction(title: "OK", style: .default) { [weak self] _ in

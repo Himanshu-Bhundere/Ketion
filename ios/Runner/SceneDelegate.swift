@@ -652,17 +652,63 @@ class SceneDelegate: FlutterSceneDelegate {
     return input.streamError == nil && output.streamError == nil
   }
 
+  private static func streamCopyViaFileHandle(from sourceUrl: URL, to destUrl: URL) -> Bool {
+    try? FileManager.default.removeItem(at: destUrl)
+    guard FileManager.default.createFile(atPath: destUrl.path, contents: nil),
+          let reader = try? FileHandle(forReadingFrom: sourceUrl),
+          let writer = try? FileHandle(forWritingTo: destUrl) else {
+      try? FileManager.default.removeItem(at: destUrl)
+      return false
+    }
+    defer {
+      if #available(iOS 13.4, *) {
+        try? reader.close()
+        try? writer.close()
+      } else {
+        reader.closeFile()
+        writer.closeFile()
+      }
+    }
+
+    let chunkSize = 1024 * 1024
+    while true {
+      let ok: Bool? = autoreleasepool {
+        if #available(iOS 13.4, *) {
+          do {
+            guard let data = try reader.read(upToCount: chunkSize), !data.isEmpty else {
+              return nil
+            }
+            try writer.write(contentsOf: data)
+            return true
+          } catch {
+            return false
+          }
+        } else {
+          let data = reader.readData(ofLength: chunkSize)
+          if data.isEmpty {
+            return nil
+          }
+          writer.write(data)
+          return true
+        }
+      }
+      if ok == false {
+        try? FileManager.default.removeItem(at: destUrl)
+        return false
+      }
+      if ok == nil {
+        break
+      }
+    }
+    return true
+  }
+
   private static func processIncomingFileUrl(_ url: URL) -> [String: Any]? {
     cleanupOldIncomingCache()
-    let resolvedInitial = url.resolvingSymlinksInPath()
     let accessingOriginal = url.startAccessingSecurityScopedResource()
-    let accessingResolved = resolvedInitial != url ? resolvedInitial.startAccessingSecurityScopedResource() : false
     defer {
       if accessingOriginal {
         url.stopAccessingSecurityScopedResource()
-      }
-      if accessingResolved {
-        resolvedInitial.stopAccessingSecurityScopedResource()
       }
     }
 
@@ -698,19 +744,14 @@ class SceneDelegate: FlutterSceneDelegate {
     )
     try? fileManager.removeItem(at: destinationUrl)
 
-    var copied = false
-    var coordError: NSError?
-    let coordinator = NSFileCoordinator()
-    coordinator.coordinate(readingItemAt: url, options: .withoutChanges, error: &coordError) { coordinatedURL in
-      let sourceFile = coordinatedURL.resolvingSymlinksInPath()
+    let tryCopySource: (URL) -> Bool = { sourceFile in
       do {
         try fileManager.copyItem(at: sourceFile, to: destinationUrl)
         let vals = try? destinationUrl.resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey])
         if vals?.isSymbolicLink != true &&
            vals?.isDirectory != true &&
            fileManager.isReadableFile(atPath: destinationUrl.path) {
-          copied = true
-          return
+          return true
         }
         try? fileManager.removeItem(at: destinationUrl)
       } catch {
@@ -718,28 +759,53 @@ class SceneDelegate: FlutterSceneDelegate {
       }
       if streamCopyIncomingFile(from: sourceFile, to: destinationUrl) &&
          fileManager.isReadableFile(atPath: destinationUrl.path) {
-        copied = true
-      } else {
-        try? fileManager.removeItem(at: destinationUrl)
+        return true
+      }
+      try? fileManager.removeItem(at: destinationUrl)
+      if streamCopyViaFileHandle(from: sourceFile, to: destinationUrl) &&
+         fileManager.isReadableFile(atPath: destinationUrl.path) {
+        return true
+      }
+      try? fileManager.removeItem(at: destinationUrl)
+      return false
+    }
+
+    var copied = false
+    let coordinateCopy: (NSFileCoordinatorReadingOptions) -> Void = { options in
+      var coordError: NSError?
+      let coordinator = NSFileCoordinator(filePresenter: nil)
+      coordinator.coordinate(readingItemAt: url, options: options, error: &coordError) { coordinatedURL in
+        let scopedCoord = coordinatedURL.startAccessingSecurityScopedResource()
+        defer {
+          if scopedCoord { coordinatedURL.stopAccessingSecurityScopedResource() }
+        }
+        // Preserve coordinatedURL's security scope first before resolving any symlink.
+        if tryCopySource(coordinatedURL) {
+          copied = true
+          return
+        }
+        let resolved = coordinatedURL.resolvingSymlinksInPath()
+        if resolved != coordinatedURL && tryCopySource(resolved) {
+          copied = true
+        }
       }
     }
 
+    coordinateCopy(.withoutChanges)
     if !copied {
-      let sourceFile = url.resolvingSymlinksInPath()
-      if (try? fileManager.copyItem(at: sourceFile, to: destinationUrl)) != nil {
-        let vals = try? destinationUrl.resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey])
-        if vals?.isSymbolicLink != true &&
-           vals?.isDirectory != true &&
-           fileManager.isReadableFile(atPath: destinationUrl.path) {
-          copied = true
-        } else {
-          try? fileManager.removeItem(at: destinationUrl)
+      coordinateCopy([])
+    }
+    if !copied {
+      copied = tryCopySource(url)
+      if !copied {
+        let resolved = url.resolvingSymlinksInPath()
+        if resolved != url {
+          let scopedResolved = resolved.startAccessingSecurityScopedResource()
+          defer {
+            if scopedResolved { resolved.stopAccessingSecurityScopedResource() }
+          }
+          copied = tryCopySource(resolved)
         }
-      }
-      if !copied &&
-         streamCopyIncomingFile(from: sourceFile, to: destinationUrl) &&
-         fileManager.isReadableFile(atPath: destinationUrl.path) {
-        copied = true
       }
     }
 

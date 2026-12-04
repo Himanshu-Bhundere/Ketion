@@ -554,6 +554,7 @@ class KetionSuperEditorAdapter {
           return KetionTableNode(id: nodeId, metadata: metadata);
 
         case 'pageLink':
+        case 'page_link':
           final pageId = data['pageId'] as String? ?? '';
           return KetionPageLinkNode(
             id: nodeId,
@@ -562,6 +563,7 @@ class KetionSuperEditorAdapter {
           );
 
         case 'webLink':
+        case 'web_link':
           final url = data['url'] as String? ?? '';
           return KetionWebLinkNode(id: nodeId, url: url, metadata: metadata);
 

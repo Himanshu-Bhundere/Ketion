@@ -274,4 +274,40 @@ void main() {
     final linkNode = nodesList[0] as KetionWebLinkNode;
     expect(linkNode.url, 'https://example.com');
   });
+
+  testWidgets('Legacy web_link block type deserializes as KetionWebLinkNode',
+      (tester) async {
+    final testPage = page_entity.Page(
+      id: pageId,
+      title: 'Legacy WebLink Test',
+      createdAt: DateTime.now(),
+      updatedAt: DateTime.now(),
+    );
+
+    final initialBlocks = [
+      Block(
+        id: 'legacy_weblink_1',
+        pageId: pageId,
+        type: 'web_link',
+        data: jsonEncode({
+          'url': 'https://www.instagram.com/p/legacy/',
+        }),
+        position: 1000,
+        createdAt: DateTime.now(),
+        updatedAt: DateTime.now(),
+      ),
+    ];
+
+    await tester
+        .pumpWidget(buildTestApp(blocks: initialBlocks, testPage: testPage));
+    await pumpUntilInitialized(tester);
+
+    final State state = tester.state(find.byType(SuperEditorHost));
+    final dynamic hostState = state;
+    final document = hostState.document as Document;
+
+    expect(document.nodeCount, 1);
+    final linkNode = document.toList().first as KetionWebLinkNode;
+    expect(linkNode.url, 'https://www.instagram.com/p/legacy/');
+  });
 }

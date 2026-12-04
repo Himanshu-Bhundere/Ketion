@@ -162,8 +162,10 @@ class RichBlockPreview extends StatelessWidget {
       case 'bookmark':
         content = _buildBookmark(context, data);
       case 'webLink':
+      case 'web_link':
         content = _buildLink(context, data);
       case 'pageLink':
+      case 'page_link':
         content = _buildPageLink(context, data);
       case 'reminder':
         content = _buildReminder(context, data);

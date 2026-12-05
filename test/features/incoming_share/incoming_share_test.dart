@@ -432,6 +432,12 @@ void main() {
       expect(MimeTypeUtils.inferFromFilename('photo.heif'), 'image/heif');
       expect(MimeTypeUtils.inferFromFilename('voice.m4a'), 'audio/mp4');
       expect(MimeTypeUtils.inferFromFilename('doc.pdf'), 'application/pdf');
+      expect(MimeTypeUtils.inferFromFilename('raw.dng'), 'image/x-adobe-dng');
+      expect(MimeTypeUtils.inferFromFilename('modern.avif'), 'image/avif');
+      expect(
+        MimeTypeUtils.inferFromFilename('report.docx'),
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      );
     });
 
     test('resolves generic octet-stream MIME types using filename fallback', () {

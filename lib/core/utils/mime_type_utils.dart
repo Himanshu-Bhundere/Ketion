@@ -13,6 +13,8 @@ class MimeTypeUtils {
     'svg': 'image/svg+xml',
     'heic': 'image/heic',
     'heif': 'image/heif',
+    'avif': 'image/avif',
+    'dng': 'image/x-adobe-dng',
     'tif': 'image/tiff',
     'tiff': 'image/tiff',
     'ico': 'image/x-icon',
@@ -52,6 +54,12 @@ class MimeTypeUtils {
     'json': 'application/json',
     'xml': 'application/xml',
     'zip': 'application/zip',
+    'doc': 'application/msword',
+    'docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    'xls': 'application/vnd.ms-excel',
+    'xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    'ppt': 'application/vnd.ms-powerpoint',
+    'pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
   };
 
   /// Infers a MIME type from a filename or extension, returning `null` if unknown.

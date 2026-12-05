@@ -426,7 +426,54 @@ class MainActivity: FlutterActivity() {
         )
     }
 
+    private data class OpenedUriStream(
+        val inputStream: java.io.InputStream,
+        val resolvedStreamMimeType: String?
+    )
+
+    private fun openSharedInputStream(uri: Uri): OpenedUriStream? {
+        if (uri.scheme == "file" && uri.path != null) {
+            return OpenedUriStream(File(uri.path!!).inputStream(), null)
+        }
+
+        try {
+            contentResolver.openInputStream(uri)?.let {
+                return OpenedUriStream(it, null)
+            }
+        } catch (e: Exception) {
+            android.util.Log.w("MainActivity", "openInputStream failed for $uri: ${e.message}")
+        }
+
+        try {
+            contentResolver.openAssetFileDescriptor(uri, "r")?.createInputStream()?.let {
+                return OpenedUriStream(it, null)
+            }
+        } catch (e: Exception) {
+            android.util.Log.w("MainActivity", "openAssetFileDescriptor failed for $uri: ${e.message}")
+        }
+
+        val streamTypes = try {
+            contentResolver.getStreamTypes(uri, "*/*")
+        } catch (_: Exception) {
+            null
+        }
+        if (streamTypes != null) {
+            for (streamMime in streamTypes) {
+                try {
+                    val afd = contentResolver.openTypedAssetFileDescriptor(uri, streamMime, null)
+                    if (afd != null) {
+                        return OpenedUriStream(afd.createInputStream(), streamMime)
+                    }
+                } catch (e: Exception) {
+                    android.util.Log.w("MainActivity", "openTypedAssetFileDescriptor($streamMime) failed for $uri: ${e.message}")
+                }
+            }
+        }
+        return null
+    }
+
     private fun processUri(uri: Uri, fallbackMimeType: String): Map<String, Any?>? {
+        var destFile: File? = null
         return try {
             var name: String? = null
             var size: Long? = null
@@ -460,6 +507,7 @@ class MainActivity: FlutterActivity() {
                 name = "shared_file_${System.currentTimeMillis()}"
             }
 
+            val opened = openSharedInputStream(uri) ?: return null
             val resolvedFromResolver = if (uri.scheme == "content") contentResolver.getType(uri) else null
             val rawExt = MimeTypeMap.getFileExtensionFromUrl(name)?.lowercase()
                 ?.takeIf { it.isNotEmpty() }
@@ -475,7 +523,8 @@ class MainActivity: FlutterActivity() {
             } else {
                 fallbackMimeType
             }
-            val mimeType = resolvedFromResolver?.takeIf { it != "application/octet-stream" }
+            val mimeType = opened.resolvedStreamMimeType?.takeIf { it.isNotBlank() && it != "application/octet-stream" }
+                ?: resolvedFromResolver?.takeIf { it != "application/octet-stream" }
                 ?: resolvedFromExt
                 ?: resolvedFromResolver
                 ?: normalizedFallback
@@ -497,31 +546,27 @@ class MainActivity: FlutterActivity() {
             if (!shareDir.exists()) shareDir.mkdirs()
 
             val uniqueId = UUID.randomUUID().toString().take(8)
-            val destFile = File(shareDir, "${System.currentTimeMillis()}_${uniqueId}_$safeName")
-            val inputStream = if (uri.scheme == "file" && uri.path != null) {
-                File(uri.path!!).inputStream()
-            } else {
-                contentResolver.openInputStream(uri)
-                    ?: contentResolver.openAssetFileDescriptor(uri, "r")?.createInputStream()
-            } ?: return null
+            val targetFile = File(shareDir, "${System.currentTimeMillis()}_${uniqueId}_$safeName")
+            destFile = targetFile
 
-            inputStream.use { input ->
-                destFile.outputStream().use { output ->
+            opened.inputStream.use { input ->
+                targetFile.outputStream().use { output ->
                     input.copyTo(output, bufferSize = 65536)
                 }
             }
 
-            val diskLength = destFile.length()
+            val diskLength = targetFile.length()
             val resolvedSize = if (diskLength > 0L) diskLength else (size ?: 0L)
 
             mapOf(
                 "type" to "file",
                 "name" to finalName,
-                "localPath" to destFile.absolutePath,
+                "localPath" to targetFile.absolutePath,
                 "mimeType" to mimeType,
                 "size" to resolvedSize
             )
         } catch (e: Exception) {
+            destFile?.delete()
             android.util.Log.e("MainActivity", "Failed to process shared URI: $uri", e)
             null
         }
@@ -536,6 +581,8 @@ class MainActivity: FlutterActivity() {
             "image/webp" -> "webp"
             "image/heic" -> "heic"
             "image/heif" -> "heif"
+            "image/avif" -> "avif"
+            "image/x-adobe-dng" -> "dng"
             "video/mp4" -> "mp4"
             "video/quicktime" -> "mov"
             "video/x-m4v" -> "m4v"
@@ -548,6 +595,18 @@ class MainActivity: FlutterActivity() {
             "audio/ogg" -> "ogg"
             "text/plain" -> "txt"
             "text/markdown" -> "md"
+            "text/html" -> "html"
+            "text/csv" -> "csv"
+            "application/json" -> "json"
+            "application/xml", "text/xml" -> "xml"
+            "application/rtf", "text/rtf" -> "rtf"
+            "application/zip" -> "zip"
+            "application/msword" -> "doc"
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document" -> "docx"
+            "application/vnd.ms-excel" -> "xls"
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" -> "xlsx"
+            "application/vnd.ms-powerpoint" -> "ppt"
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation" -> "pptx"
             else -> null
         }
     }
@@ -562,6 +621,8 @@ class MainActivity: FlutterActivity() {
             "svg" -> "image/svg+xml"
             "heic" -> "image/heic"
             "heif" -> "image/heif"
+            "avif" -> "image/avif"
+            "dng" -> "image/x-adobe-dng"
             "mp4" -> "video/mp4"
             "mov" -> "video/quicktime"
             "m4v" -> "video/x-m4v"
@@ -582,7 +643,17 @@ class MainActivity: FlutterActivity() {
             "md", "markdown" -> "text/markdown"
             "txt", "log" -> "text/plain"
             "csv" -> "text/csv"
+            "html", "htm" -> "text/html"
+            "rtf" -> "application/rtf"
             "json" -> "application/json"
+            "xml" -> "application/xml"
+            "zip" -> "application/zip"
+            "doc" -> "application/msword"
+            "docx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            "xls" -> "application/vnd.ms-excel"
+            "xlsx" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            "ppt" -> "application/vnd.ms-powerpoint"
+            "pptx" -> "application/vnd.openxmlformats-officedocument.presentationml.presentation"
             else -> null
         }
     }

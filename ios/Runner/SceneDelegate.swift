@@ -464,27 +464,29 @@ class SceneDelegate: FlutterSceneDelegate {
       }
     }
 
-    if allItems.isEmpty && !failedTokens.isEmpty, let presenter = presenter {
+    if allItems.isEmpty && !failedTokens.isEmpty {
       sharesLock.lock()
       for token in failedTokens where !pendingPasteboardTokens.contains(token) {
         pendingPasteboardTokens.append(token)
       }
       sharesLock.unlock()
 
-      let alert = UIAlertController(
-        title: "Paste Permission Needed",
-        message: "Tap \"Allow Paste\" when prompted so Ketion can attach shared files without App Groups.",
-        preferredStyle: .alert
-      )
-      alert.addAction(UIAlertAction(title: "Retry", style: .default) { _ in
-        consumePendingPasteboardTokensIfReady(presenter: presenter)
-      })
-      alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in
-        sharesLock.lock()
-        pendingPasteboardTokens.removeAll { failedTokens.contains($0) }
-        sharesLock.unlock()
-      })
-      presenter.present(alert, animated: true)
+      if let presenter = presenter, presenter.presentedViewController == nil {
+        let alert = UIAlertController(
+          title: "Paste Permission Needed",
+          message: "Tap \"Allow Paste\" when prompted so Ketion can attach shared files without App Groups.",
+          preferredStyle: .alert
+        )
+        alert.addAction(UIAlertAction(title: "Retry", style: .default) { _ in
+          consumePendingPasteboardTokensIfReady(presenter: presenter)
+        })
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in
+          sharesLock.lock()
+          pendingPasteboardTokens.removeAll { failedTokens.contains($0) }
+          sharesLock.unlock()
+        })
+        presenter.present(alert, animated: true)
+      }
     }
 
     return allItems
@@ -703,14 +705,48 @@ class SceneDelegate: FlutterSceneDelegate {
     return true
   }
 
-  private static func processIncomingFileUrl(_ url: URL) -> [String: Any]? {
+  private static func resolveUbiquitousTargetIfPlaceholder(_ url: URL) -> URL {
+    let name = url.lastPathComponent
+    if name.hasPrefix("."), name.hasSuffix(".icloud"), name.count > 8 {
+      let trimmed = String(name.dropFirst().dropLast(".icloud".count))
+      if !trimmed.isEmpty {
+        return url.deletingLastPathComponent().appendingPathComponent(trimmed)
+      }
+    }
+    return url
+  }
+
+  private static func ensureLocalUbiquitousFileIfNeeded(at url: URL) {
+    let targetURL = resolveUbiquitousTargetIfPlaceholder(url)
+    let values = try? targetURL.resourceValues(forKeys: [.isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey])
+    let needsDownload = values?.isUbiquitousItem == true &&
+      values?.ubiquitousItemDownloadingStatus == .notDownloaded
+    guard needsDownload || targetURL != url else { return }
+
+    try? FileManager.default.startDownloadingUbiquitousItem(at: targetURL)
+    guard !Thread.isMainThread else { return }
+
+    for _ in 0..<15 {
+      if FileManager.default.fileExists(atPath: targetURL.path) {
+        let updated = try? targetURL.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey])
+        if updated?.ubiquitousItemDownloadingStatus != .notDownloaded {
+          break
+        }
+      }
+      Thread.sleep(forTimeInterval: 0.1)
+    }
+  }
+
+  private static func processIncomingFileUrl(_ rawUrl: URL) -> [String: Any]? {
     cleanupOldIncomingCache()
+    let url = resolveUbiquitousTargetIfPlaceholder(rawUrl)
     let accessingOriginal = url.startAccessingSecurityScopedResource()
     defer {
       if accessingOriginal {
         url.stopAccessingSecurityScopedResource()
       }
     }
+    ensureLocalUbiquitousFileIfNeeded(at: url)
 
     let fileName = url.lastPathComponent
     let fileExtension = url.pathExtension.lowercased()
@@ -794,6 +830,9 @@ class SceneDelegate: FlutterSceneDelegate {
     coordinateCopy(.withoutChanges)
     if !copied {
       coordinateCopy([])
+    }
+    if !copied {
+      coordinateCopy(.forUploading)
     }
     if !copied {
       copied = tryCopySource(url)

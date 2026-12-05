@@ -7,9 +7,9 @@ import ObjectiveC
 
 @objc(ShareViewController)
 class ShareViewController: UIViewController {
-    private static let maxInlineFileTotalBytes: Int64 = 256 * 1024
-    private static let singlePasteboardItemThresholdBytes: Int64 = 8 * 1024 * 1024
-    private static let pasteboardChunkBytes: Int = 8 * 1024 * 1024
+    private static let maxInlineFileTotalBytes: Int64 = 32 * 1024
+    private static let singlePasteboardItemThresholdBytes: Int64 = 2 * 1024 * 1024
+    private static let pasteboardChunkBytes: Int = 2 * 1024 * 1024
     private static let maxPasteboardTotalBytes: Int64 = 250 * 1024 * 1024
     private static let pasteboardTokenType = "com.example.ketion.share.token"
     private static let pasteboardManifestType = "com.example.ketion.share.manifest"
@@ -80,165 +80,12 @@ class ShareViewController: UIViewController {
 
             for provider in attachments {
                 itemHandledAttachment = true
-
-                // 1. Video & Movie types (Apple Photos videos, QuickTime, MP4, etc.)
-                if isVideoProvider(provider) {
-                    group.enter()
-                    let candidates = candidateTypeIdentifiers(
-                        for: provider,
-                        matching: [.movie, .video, .audiovisualContent],
-                        fallbacks: [
-                            "com.apple.quicktime-movie",
-                            "public.mpeg-4",
-                            UTType.movie.identifier,
-                            UTType.video.identifier,
-                            UTType.audiovisualContent.identifier,
-                            UTType.fileURL.identifier,
-                            UTType.data.identifier,
-                            UTType.item.identifier,
-                        ]
-                    )
-                    loadFileOrDataFromCandidates(
-                        provider: provider,
-                        typeIds: candidates,
-                        fallbackExtension: "mov",
-                        suggestedName: provider.suggestedName
-                    ) { itemMap in
-                        if let itemMap = itemMap {
-                            self.syncQueue.sync { extractedItems.append(itemMap) }
-                        }
-                        group.leave()
+                group.enter()
+                loadAttachment(provider: provider) { itemMap in
+                    if let itemMap = itemMap {
+                        self.syncQueue.sync { extractedItems.append(itemMap) }
                     }
-                }
-                // 2. Image types (Photos, Screenshots, Live Photos, third-party apps)
-                else if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
-                    group.enter()
-                    let candidates = candidateTypeIdentifiers(
-                        for: provider,
-                        matching: [.image],
-                        fallbacks: [
-                            "public.heic",
-                            UTType.jpeg.identifier,
-                            UTType.png.identifier,
-                            UTType.image.identifier,
-                            UTType.fileURL.identifier,
-                            UTType.data.identifier,
-                            UTType.item.identifier,
-                        ]
-                    )
-                    loadImageFromCandidates(
-                        provider: provider,
-                        typeIds: candidates,
-                        suggestedName: provider.suggestedName
-                    ) { itemMap in
-                        if let itemMap = itemMap {
-                            self.syncQueue.sync { extractedItems.append(itemMap) }
-                        }
-                        group.leave()
-                    }
-                }
-                // 3. Explicit File URLs (Files app, third-party document providers)
-                else if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
-                    group.enter()
-                    let concreteIds = provider.registeredTypeIdentifiers.filter {
-                        $0 != UTType.fileURL.identifier && $0 != UTType.url.identifier
-                    }
-                    let companionExt = concreteIds.lazy
-                        .compactMap { UTType($0)?.preferredFilenameExtension }
-                        .first
-                    var candidateIds = concreteIds + [UTType.fileURL.identifier]
-                    for genericId in [UTType.data.identifier, UTType.item.identifier] {
-                        if provider.hasItemConformingToTypeIdentifier(genericId) && !candidateIds.contains(genericId) {
-                            candidateIds.append(genericId)
-                        }
-                    }
-                    loadFileOrDataFromCandidates(
-                        provider: provider,
-                        typeIds: candidateIds,
-                        fallbackExtension: companionExt,
-                        suggestedName: provider.suggestedName
-                    ) { itemMap in
-                        if let itemMap = itemMap {
-                            self.syncQueue.sync { extractedItems.append(itemMap) }
-                        }
-                        group.leave()
-                    }
-                }
-                // 4. PDF documents
-                else if provider.hasItemConformingToTypeIdentifier(UTType.pdf.identifier) {
-                    group.enter()
-                    loadFileOrDataFromCandidates(
-                        provider: provider,
-                        typeIds: [UTType.pdf.identifier, UTType.fileURL.identifier],
-                        fallbackExtension: "pdf",
-                        suggestedName: provider.suggestedName
-                    ) { itemMap in
-                        if let itemMap = itemMap {
-                            self.syncQueue.sync { extractedItems.append(itemMap) }
-                        }
-                        group.leave()
-                    }
-                }
-                // 5. Audio files (Voice Memos, Music, audio messages)
-                else if provider.hasItemConformingToTypeIdentifier(UTType.audio.identifier) {
-                    group.enter()
-                    let candidates = candidateTypeIdentifiers(
-                        for: provider,
-                        matching: [.audio],
-                        fallbacks: [UTType.audio.identifier, UTType.fileURL.identifier]
-                    )
-                    loadFileOrDataFromCandidates(
-                        provider: provider,
-                        typeIds: candidates,
-                        fallbackExtension: "m4a",
-                        suggestedName: provider.suggestedName
-                    ) { itemMap in
-                        if let itemMap = itemMap {
-                            self.syncQueue.sync { extractedItems.append(itemMap) }
-                        }
-                        group.leave()
-                    }
-                }
-                // 6. Web URLs (Safari, Chrome, YouTube, Instagram, etc.)
-                else if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
-                    group.enter()
-                    loadURL(provider: provider) { itemMap in
-                        if let itemMap = itemMap {
-                            self.syncQueue.sync { extractedItems.append(itemMap) }
-                        }
-                        group.leave()
-                    }
-                }
-                // 7. Plain text / Rich text / HTML
-                else if provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) ||
-                        provider.hasItemConformingToTypeIdentifier(UTType.text.identifier) {
-                    group.enter()
-                    let typeId = provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier)
-                        ? UTType.plainText.identifier
-                        : UTType.text.identifier
-                    loadText(provider: provider, typeId: typeId) { itemMap in
-                        if let itemMap = itemMap {
-                            self.syncQueue.sync { extractedItems.append(itemMap) }
-                        }
-                        group.leave()
-                    }
-                }
-                // 8. Any other generic file, data, or content type
-                else if !provider.registeredTypeIdentifiers.isEmpty {
-                    group.enter()
-                    let firstId = provider.registeredTypeIdentifiers.first!
-                    let ext = UTType(firstId)?.preferredFilenameExtension
-                    loadFileOrDataFromCandidates(
-                        provider: provider,
-                        typeIds: provider.registeredTypeIdentifiers,
-                        fallbackExtension: ext,
-                        suggestedName: provider.suggestedName
-                    ) { itemMap in
-                        if let itemMap = itemMap {
-                            self.syncQueue.sync { extractedItems.append(itemMap) }
-                        }
-                        group.leave()
-                    }
+                    group.leave()
                 }
             }
 
@@ -285,6 +132,277 @@ class ShareViewController: UIViewController {
                 self.completeExtension()
             }
         }
+    }
+
+    private func loadAttachment(
+        provider: NSItemProvider,
+        completion: @escaping ([String: Any]?) -> Void
+    ) {
+        let finishWithObjectFallbacks: () -> Void = { [weak self] in
+            guard let self = self else {
+                completion(nil)
+                return
+            }
+            if provider.canLoadObject(ofClass: UIImage.self) {
+                self.loadUIImageObject(
+                    provider: provider,
+                    typeId: UTType.image.identifier,
+                    suggestedName: provider.suggestedName
+                ) { imageItem in
+                    if let imageItem = imageItem {
+                        completion(imageItem)
+                        return
+                    }
+                    self.loadFileURLObject(
+                        provider: provider,
+                        typeId: UTType.fileURL.identifier,
+                        fallbackExtension: nil,
+                        suggestedName: provider.suggestedName,
+                        completion: completion
+                    )
+                }
+                return
+            }
+            self.loadFileURLObject(
+                provider: provider,
+                typeId: UTType.fileURL.identifier,
+                fallbackExtension: nil,
+                suggestedName: provider.suggestedName,
+                completion: completion
+            )
+        }
+
+        // 1. Video & Movie types (Apple Photos videos, QuickTime, MP4, etc.)
+        if isVideoProvider(provider) {
+            let candidates = candidateTypeIdentifiers(
+                for: provider,
+                matching: [.movie, .video, .audiovisualContent],
+                fallbacks: [
+                    "com.apple.quicktime-movie",
+                    "public.mpeg-4",
+                    UTType.movie.identifier,
+                    UTType.video.identifier,
+                    UTType.audiovisualContent.identifier,
+                    UTType.fileURL.identifier,
+                    UTType.data.identifier,
+                    UTType.item.identifier,
+                ]
+            )
+            loadFileOrDataFromCandidates(
+                provider: provider,
+                typeIds: candidates,
+                fallbackExtension: "mov",
+                suggestedName: provider.suggestedName
+            ) { [weak self] itemMap in
+                if let itemMap = itemMap {
+                    completion(itemMap)
+                    return
+                }
+                guard let self = self else {
+                    completion(nil)
+                    return
+                }
+                if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
+                    let imageCandidates = self.imageCandidateTypeIdentifiers(for: provider)
+                    self.loadImageFromCandidates(
+                        provider: provider,
+                        typeIds: imageCandidates,
+                        suggestedName: provider.suggestedName,
+                        completion: completion
+                    )
+                } else {
+                    finishWithObjectFallbacks()
+                }
+            }
+            return
+        }
+
+        // 2. Image types (Photos, Screenshots, Live Photos, Files images)
+        if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
+            let candidates = imageCandidateTypeIdentifiers(for: provider)
+            loadImageFromCandidates(
+                provider: provider,
+                typeIds: candidates,
+                suggestedName: provider.suggestedName,
+                completion: completion
+            )
+            return
+        }
+
+        // 3. Explicit File URLs (Files app, third-party document providers)
+        if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+            let concreteIds = provider.registeredTypeIdentifiers.filter {
+                $0 != UTType.fileURL.identifier && $0 != UTType.url.identifier
+            }
+            let companionExt = concreteIds.lazy
+                .compactMap { UTType($0)?.preferredFilenameExtension }
+                .first
+            var candidateIds = concreteIds + [UTType.fileURL.identifier]
+            for genericId in [UTType.data.identifier, UTType.item.identifier] {
+                if !candidateIds.contains(genericId) &&
+                    (provider.hasItemConformingToTypeIdentifier(genericId) || concreteIds.isEmpty) {
+                    candidateIds.append(genericId)
+                }
+            }
+            loadFileOrDataFromCandidates(
+                provider: provider,
+                typeIds: candidateIds,
+                fallbackExtension: companionExt,
+                suggestedName: provider.suggestedName
+            ) { itemMap in
+                if let itemMap = itemMap {
+                    completion(itemMap)
+                } else {
+                    finishWithObjectFallbacks()
+                }
+            }
+            return
+        }
+
+        // 4. PDF documents
+        if provider.hasItemConformingToTypeIdentifier(UTType.pdf.identifier) {
+            let candidates = candidateTypeIdentifiers(
+                for: provider,
+                matching: [.pdf],
+                fallbacks: [
+                    UTType.pdf.identifier,
+                    UTType.fileURL.identifier,
+                    UTType.data.identifier,
+                    UTType.item.identifier,
+                ]
+            )
+            loadFileOrDataFromCandidates(
+                provider: provider,
+                typeIds: candidates,
+                fallbackExtension: "pdf",
+                suggestedName: provider.suggestedName
+            ) { itemMap in
+                if let itemMap = itemMap {
+                    completion(itemMap)
+                } else {
+                    finishWithObjectFallbacks()
+                }
+            }
+            return
+        }
+
+        // 5. Audio files (Voice Memos, Music, audio messages)
+        if provider.hasItemConformingToTypeIdentifier(UTType.audio.identifier) {
+            let candidates = candidateTypeIdentifiers(
+                for: provider,
+                matching: [.audio],
+                fallbacks: [
+                    UTType.audio.identifier,
+                    UTType.fileURL.identifier,
+                    UTType.data.identifier,
+                    UTType.item.identifier,
+                ]
+            )
+            loadFileOrDataFromCandidates(
+                provider: provider,
+                typeIds: candidates,
+                fallbackExtension: "m4a",
+                suggestedName: provider.suggestedName
+            ) { itemMap in
+                if let itemMap = itemMap {
+                    completion(itemMap)
+                } else {
+                    finishWithObjectFallbacks()
+                }
+            }
+            return
+        }
+
+        // 6. Web URLs (Safari, Chrome, YouTube, Instagram, etc.)
+        if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
+            loadURL(provider: provider, completion: completion)
+            return
+        }
+
+        // 7. Plain text / Rich text / HTML / Text-conforming documents from Files app
+        if provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) ||
+            provider.hasItemConformingToTypeIdentifier(UTType.text.identifier) {
+            let concreteTextType = provider.registeredTypeIdentifiers.first { identifier in
+                guard let type = UTType(identifier) else { return false }
+                return type.conforms(to: .text)
+            }
+            let typeId = concreteTextType ?? (
+                provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier)
+                    ? UTType.plainText.identifier
+                    : UTType.text.identifier
+            )
+            let hasSuggestedFileName = !(provider.suggestedName ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .isEmpty
+            if hasSuggestedFileName {
+                var fileCandidates = provider.registeredTypeIdentifiers
+                for fallback in [UTType.fileURL.identifier, UTType.data.identifier, UTType.item.identifier] {
+                    if !fileCandidates.contains(fallback) && provider.hasItemConformingToTypeIdentifier(fallback) {
+                        fileCandidates.append(fallback)
+                    }
+                }
+                let fallbackExt = UTType(typeId)?.preferredFilenameExtension ?? "txt"
+                loadFileOrDataFromCandidates(
+                    provider: provider,
+                    typeIds: fileCandidates,
+                    fallbackExtension: fallbackExt,
+                    suggestedName: provider.suggestedName
+                ) { [weak self] itemMap in
+                    if let itemMap = itemMap {
+                        completion(itemMap)
+                    } else {
+                        self?.loadText(provider: provider, typeId: typeId, completion: completion)
+                    }
+                }
+            } else {
+                loadText(provider: provider, typeId: typeId, completion: completion)
+            }
+            return
+        }
+
+        // 8. Any other generic file, data, Live Photo bundle, or content type
+        if !provider.registeredTypeIdentifiers.isEmpty {
+            let firstId = provider.registeredTypeIdentifiers.first!
+            let ext = UTType(firstId)?.preferredFilenameExtension
+            var candidateIds = provider.registeredTypeIdentifiers
+            for genericId in [UTType.fileURL.identifier, UTType.data.identifier, UTType.item.identifier] {
+                if !candidateIds.contains(genericId) && provider.hasItemConformingToTypeIdentifier(genericId) {
+                    candidateIds.append(genericId)
+                }
+            }
+            loadFileOrDataFromCandidates(
+                provider: provider,
+                typeIds: candidateIds,
+                fallbackExtension: ext,
+                suggestedName: provider.suggestedName
+            ) { itemMap in
+                if let itemMap = itemMap {
+                    completion(itemMap)
+                } else {
+                    finishWithObjectFallbacks()
+                }
+            }
+            return
+        }
+
+        recordFailureDiagnostic("NSItemProvider has no registeredTypeIdentifiers")
+        finishWithObjectFallbacks()
+    }
+
+    private func imageCandidateTypeIdentifiers(for provider: NSItemProvider) -> [String] {
+        return candidateTypeIdentifiers(
+            for: provider,
+            matching: [.image],
+            fallbacks: [
+                "public.heic",
+                UTType.jpeg.identifier,
+                UTType.png.identifier,
+                UTType.image.identifier,
+                UTType.fileURL.identifier,
+                UTType.data.identifier,
+                UTType.item.identifier,
+            ]
+        )
     }
 
     private func isVideoProvider(_ provider: NSItemProvider) -> Bool {
@@ -425,7 +543,13 @@ class ShareViewController: UIViewController {
                             completion(itemMap)
                             return
                         }
-                        completion(nil)
+                        self.loadFileURLObject(
+                            provider: provider,
+                            typeId: typeId,
+                            fallbackExtension: fallbackExtension,
+                            suggestedName: suggestedName,
+                            completion: completion
+                        )
                     }
                 }
             }
@@ -624,22 +748,11 @@ class ShareViewController: UIViewController {
                     }
                     return
                 } else if let image = data as? UIImage {
-                    let encoded: (Data, String)? = autoreleasepool {
-                        if let jpeg = image.jpegData(compressionQuality: 0.92) {
-                            return (jpeg, "jpg")
-                        }
-                        if let png = image.pngData() {
-                            return (png, "png")
-                        }
-                        return nil
-                    }
-                    if let (imageData, ext) = encoded,
-                       let itemMap = self.writeDataToAppGroup(
-                           imageData,
-                           typeId: typeId,
-                           fallbackExtension: ext,
-                           suggestedName: suggestedName
-                       ) {
+                    if let itemMap = self.encodeUIImageToAppGroup(
+                        image,
+                        typeId: typeId,
+                        suggestedName: suggestedName
+                    ) {
                         completion(itemMap)
                         return
                     }
@@ -737,40 +850,31 @@ class ShareViewController: UIViewController {
     ) {
         guard index < typeIds.count else {
             if provider.canLoadObject(ofClass: UIImage.self) {
-                provider.loadObject(ofClass: UIImage.self) { [weak self] object, objErr in
-                    guard let self = self else {
-                        completion(nil)
-                        return
+                loadUIImageObject(
+                    provider: provider,
+                    typeId: UTType.image.identifier,
+                    suggestedName: suggestedName
+                ) { [weak self] itemMap in
+                    if let itemMap = itemMap {
+                        completion(itemMap)
+                    } else {
+                        self?.loadFileURLObject(
+                            provider: provider,
+                            typeId: UTType.fileURL.identifier,
+                            fallbackExtension: "jpg",
+                            suggestedName: suggestedName,
+                            completion: completion
+                        )
                     }
-                    if let objErr = objErr {
-                        self.recordFailureDiagnostic("UIImage loadObject: \(objErr.localizedDescription)")
-                    }
-                    guard let image = object as? UIImage else {
-                        completion(nil)
-                        return
-                    }
-                    let encoded: (Data, String)? = autoreleasepool {
-                        if let jpeg = image.jpegData(compressionQuality: 0.92) {
-                            return (jpeg, "jpg")
-                        }
-                        if let png = image.pngData() {
-                            return (png, "png")
-                        }
-                        return nil
-                    }
-                    guard let (imageData, ext) = encoded else {
-                        completion(nil)
-                        return
-                    }
-                    completion(self.writeDataToAppGroup(
-                        imageData,
-                        typeId: UTType.image.identifier,
-                        fallbackExtension: ext,
-                        suggestedName: suggestedName
-                    ))
                 }
             } else {
-                completion(nil)
+                loadFileURLObject(
+                    provider: provider,
+                    typeId: UTType.fileURL.identifier,
+                    fallbackExtension: "jpg",
+                    suggestedName: suggestedName,
+                    completion: completion
+                )
             }
             return
         }
@@ -873,22 +977,11 @@ class ShareViewController: UIViewController {
                     return
                 }
                 if let image = data as? UIImage {
-                    let encoded: (Data, String)? = autoreleasepool {
-                        if let jpeg = image.jpegData(compressionQuality: 0.92) {
-                            return (jpeg, "jpg")
-                        }
-                        if let png = image.pngData() {
-                            return (png, "png")
-                        }
-                        return nil
-                    }
-                    if let (imageData, ext) = encoded,
-                       let itemMap = self.writeDataToAppGroup(
-                           imageData,
-                           typeId: typeId,
-                           fallbackExtension: ext,
-                           suggestedName: suggestedName
-                       ) {
+                    if let itemMap = self.encodeUIImageToAppGroup(
+                        image,
+                        typeId: typeId,
+                        suggestedName: suggestedName
+                    ) {
                         completion(itemMap)
                         return
                     }
@@ -976,14 +1069,116 @@ class ShareViewController: UIViewController {
         }
     }
 
+    private func encodeUIImageToAppGroup(
+        _ image: UIImage,
+        typeId: String,
+        suggestedName: String?
+    ) -> [String: Any]? {
+        let encoded: (Data, String)? = autoreleasepool {
+            if let jpeg = image.jpegData(compressionQuality: 0.92) {
+                return (jpeg, "jpg")
+            }
+            if let png = image.pngData() {
+                return (png, "png")
+            }
+            return nil
+        }
+        guard let (imageData, ext) = encoded else {
+            recordFailureDiagnostic("Failed to encode UIImage data")
+            return nil
+        }
+        return writeDataToAppGroup(
+            imageData,
+            typeId: typeId,
+            fallbackExtension: ext,
+            suggestedName: suggestedName
+        )
+    }
+
+    private func loadUIImageObject(
+        provider: NSItemProvider,
+        typeId: String,
+        suggestedName: String?,
+        completion: @escaping ([String: Any]?) -> Void
+    ) {
+        guard provider.canLoadObject(ofClass: UIImage.self) else {
+            completion(nil)
+            return
+        }
+        provider.loadObject(ofClass: UIImage.self) { [weak self] object, objErr in
+            guard let self = self else {
+                completion(nil)
+                return
+            }
+            if let objErr = objErr {
+                self.recordFailureDiagnostic("UIImage loadObject: \(objErr.localizedDescription)")
+            }
+            guard let image = object as? UIImage else {
+                completion(nil)
+                return
+            }
+            completion(self.encodeUIImageToAppGroup(
+                image,
+                typeId: typeId,
+                suggestedName: suggestedName
+            ))
+        }
+    }
+
+    private func loadFileURLObject(
+        provider: NSItemProvider,
+        typeId: String,
+        fallbackExtension: String?,
+        suggestedName: String?,
+        completion: @escaping ([String: Any]?) -> Void
+    ) {
+        guard provider.canLoadObject(ofClass: NSURL.self) else {
+            completion(nil)
+            return
+        }
+        provider.loadObject(ofClass: NSURL.self) { [weak self] object, urlErr in
+            guard let self = self else {
+                completion(nil)
+                return
+            }
+            if let urlErr = urlErr {
+                self.recordFailureDiagnostic("NSURL loadObject: \(urlErr.localizedDescription)")
+            }
+            guard let url = (object as? URL) ?? ((object as? NSURL) as URL?) else {
+                completion(nil)
+                return
+            }
+            if url.isFileURL {
+                completion(self.copyFileToAppGroup(
+                    url: url,
+                    typeId: typeId,
+                    fallbackExtension: fallbackExtension,
+                    suggestedName: suggestedName,
+                    coordinateFileAccess: true
+                ))
+            } else if let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" {
+                completion([
+                    "type": "link",
+                    "name": url.absoluteString,
+                    "url": url.absoluteString
+                ])
+            } else {
+                completion(nil)
+            }
+        }
+    }
+
     private func loadURL(
         provider: NSItemProvider,
         completion: @escaping ([String: Any]?) -> Void
     ) {
-        provider.loadItem(forTypeIdentifier: UTType.url.identifier, options: nil) { [weak self] data, _ in
+        provider.loadItem(forTypeIdentifier: UTType.url.identifier, options: nil) { [weak self] data, loadErr in
             guard let self = self else {
                 completion(nil)
                 return
+            }
+            if let loadErr = loadErr {
+                self.recordFailureDiagnostic("public.url item: \(loadErr.localizedDescription)")
             }
 
             if let url = data as? URL {
@@ -991,6 +1186,7 @@ class ShareViewController: UIViewController {
                     completion(self.copyFileToAppGroup(
                         url: url,
                         typeId: UTType.fileURL.identifier,
+                        suggestedName: provider.suggestedName,
                         coordinateFileAccess: true
                     ))
                 } else {
@@ -1014,20 +1210,37 @@ class ShareViewController: UIViewController {
                 return
             }
 
-            provider.loadDataRepresentation(forTypeIdentifier: UTType.url.identifier) { [weak self] rawData, _ in
+            provider.loadDataRepresentation(forTypeIdentifier: UTType.url.identifier) { [weak self] rawData, dataErr in
                 guard let self = self else {
                     completion(nil)
                     return
+                }
+                if let dataErr = dataErr {
+                    self.recordFailureDiagnostic("public.url dataRep: \(dataErr.localizedDescription)")
                 }
                 if let rawData = rawData,
                    let parsed = self.extractUrlOrTextItem(from: rawData) {
                     completion(parsed)
                     return
                 }
-                if provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) {
+                if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+                    self.loadFileOrDataFromCandidates(
+                        provider: provider,
+                        typeIds: [UTType.fileURL.identifier, UTType.data.identifier, UTType.item.identifier],
+                        fallbackExtension: nil,
+                        suggestedName: provider.suggestedName,
+                        completion: completion
+                    )
+                } else if provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) {
                     self.loadText(provider: provider, typeId: UTType.plainText.identifier, completion: completion)
                 } else {
-                    completion(nil)
+                    self.loadFileURLObject(
+                        provider: provider,
+                        typeId: UTType.url.identifier,
+                        fallbackExtension: nil,
+                        suggestedName: provider.suggestedName,
+                        completion: completion
+                    )
                 }
             }
         }
@@ -1062,25 +1275,37 @@ class ShareViewController: UIViewController {
         typeId: String,
         completion: @escaping ([String: Any]?) -> Void
     ) {
-        provider.loadItem(forTypeIdentifier: typeId, options: nil) { [weak self] data, _ in
+        provider.loadItem(forTypeIdentifier: typeId, options: nil) { [weak self] data, loadErr in
             guard let self = self else {
                 completion(nil)
                 return
+            }
+            if let loadErr = loadErr {
+                self.recordFailureDiagnostic("\(typeId) text item: \(loadErr.localizedDescription)")
             }
             if let text = data as? String {
                 completion(self.makeTextOrLinkItem(text))
             } else if let attributed = data as? NSAttributedString {
                 completion(self.makeTextOrLinkItem(attributed.string))
-            } else if let rawData = data as? Data,
-                      let text = String(data: rawData, encoding: .utf8) {
-                completion(self.makeTextOrLinkItem(text))
             } else if let url = data as? URL {
                 if url.isFileURL {
-                    completion(self.copyFileToAppGroup(
+                    if let copied = self.copyFileToAppGroup(
                         url: url,
                         typeId: typeId,
+                        fallbackExtension: UTType(typeId)?.preferredFilenameExtension ?? "txt",
+                        suggestedName: provider.suggestedName,
                         coordinateFileAccess: true
-                    ))
+                    ) {
+                        completion(copied)
+                    } else {
+                        self.loadFileOrDataFromCandidates(
+                            provider: provider,
+                            typeIds: provider.registeredTypeIdentifiers + [UTType.data.identifier, UTType.item.identifier],
+                            fallbackExtension: UTType(typeId)?.preferredFilenameExtension ?? "txt",
+                            suggestedName: provider.suggestedName,
+                            completion: completion
+                        )
+                    }
                 } else {
                     completion([
                         "type": "link",
@@ -1088,8 +1313,42 @@ class ShareViewController: UIViewController {
                         "url": url.absoluteString
                     ])
                 }
+            } else if let rawData = data as? Data {
+                if let parsedUrl = self.parseFileOrWebURL(from: rawData),
+                   parsedUrl.isFileURL,
+                   let copied = self.copyFileToAppGroup(
+                       url: parsedUrl,
+                       typeId: typeId,
+                       fallbackExtension: UTType(typeId)?.preferredFilenameExtension ?? "txt",
+                       suggestedName: provider.suggestedName,
+                       coordinateFileAccess: true
+                   ) {
+                    completion(copied)
+                } else if let text = String(data: rawData, encoding: .utf8) {
+                    completion(self.makeTextOrLinkItem(text))
+                } else {
+                    self.loadFileOrDataFromCandidates(
+                        provider: provider,
+                        typeIds: provider.registeredTypeIdentifiers + [UTType.data.identifier, UTType.item.identifier],
+                        fallbackExtension: UTType(typeId)?.preferredFilenameExtension ?? "txt",
+                        suggestedName: provider.suggestedName,
+                        completion: completion
+                    )
+                }
             } else {
-                completion(nil)
+                var fallbackIds = provider.registeredTypeIdentifiers
+                for genericId in [UTType.fileURL.identifier, UTType.data.identifier, UTType.item.identifier] {
+                    if !fallbackIds.contains(genericId) && provider.hasItemConformingToTypeIdentifier(genericId) {
+                        fallbackIds.append(genericId)
+                    }
+                }
+                self.loadFileOrDataFromCandidates(
+                    provider: provider,
+                    typeIds: fallbackIds,
+                    fallbackExtension: UTType(typeId)?.preferredFilenameExtension ?? "txt",
+                    suggestedName: provider.suggestedName,
+                    completion: completion
+                )
             }
         }
     }
@@ -1139,6 +1398,29 @@ class ShareViewController: UIViewController {
             }
             if str.hasPrefix("/") {
                 return URL(fileURLWithPath: str)
+            }
+        }
+        if let plist = try? PropertyListSerialization.propertyList(
+            from: rawData,
+            options: [],
+            format: nil
+        ) {
+            if let str = plist as? String,
+               let parsedUrl = parseFileOrWebURL(from: Data(str.utf8)) {
+                return parsedUrl
+            }
+            if let arr = plist as? [Any] {
+                for element in arr {
+                    if let str = element as? String,
+                       let parsedUrl = parseFileOrWebURL(from: Data(str.utf8)) {
+                        return parsedUrl
+                    }
+                    if let url = element as? URL,
+                       let scheme = url.scheme?.lowercased(),
+                       scheme == "file" || scheme == "http" || scheme == "https" {
+                        return url
+                    }
+                }
             }
         }
         return nil
@@ -1209,7 +1491,42 @@ class ShareViewController: UIViewController {
         return fileName
     }
 
-    private func resolveReadableSourceFile(at url: URL, typeId: String?, fallbackExtension: String?) -> URL? {
+    private func resolveUbiquitousTargetIfPlaceholder(_ url: URL) -> URL {
+        let name = url.lastPathComponent
+        if name.hasPrefix("."), name.hasSuffix(".icloud"), name.count > 8 {
+            let trimmed = String(name.dropFirst().dropLast(".icloud".count))
+            if !trimmed.isEmpty {
+                return url.deletingLastPathComponent().appendingPathComponent(trimmed)
+            }
+        }
+        return url
+    }
+
+    private func ensureLocalUbiquitousFileIfNeeded(at url: URL) {
+        let targetURL = resolveUbiquitousTargetIfPlaceholder(url)
+        let values = try? targetURL.resourceValues(forKeys: [.isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey])
+        let needsDownload = values?.isUbiquitousItem == true &&
+            values?.ubiquitousItemDownloadingStatus == .notDownloaded
+        guard needsDownload || targetURL != url else { return }
+
+        try? FileManager.default.startDownloadingUbiquitousItem(at: targetURL)
+        guard !Thread.isMainThread else { return }
+
+        for _ in 0..<15 {
+            if FileManager.default.fileExists(atPath: targetURL.path) {
+                let updated = try? targetURL.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey])
+                if updated?.ubiquitousItemDownloadingStatus != .notDownloaded {
+                    break
+                }
+            }
+            Thread.sleep(forTimeInterval: 0.1)
+        }
+    }
+
+    private func resolveReadableSourceFile(at rawUrl: URL, typeId: String?, fallbackExtension: String?) -> URL? {
+        let url = resolveUbiquitousTargetIfPlaceholder(rawUrl)
+        ensureLocalUbiquitousFileIfNeeded(at: url)
+
         // Preserve the original URL instance first so any OS sandbox security-scoped token remains intact.
         let directValues = try? url.resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey])
         if directValues?.isSymbolicLink != true,
@@ -1240,22 +1557,44 @@ class ShareViewController: UIViewController {
     }
 
     private func pickBestFileFromBundleDirectory(_ directory: URL, typeId: String?, fallbackExtension: String?) -> URL? {
-        // Handle bundle packages such as Apple Live Photo (.pvt) by picking the media file inside.
-        guard let children = try? FileManager.default.contentsOfDirectory(
+        // Handle bundle packages such as Apple Live Photo (.pvt) or document packages by picking the media/content file inside.
+        var regularFiles: [URL] = []
+        if let enumerator = FileManager.default.enumerator(
             at: directory,
             includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey],
             options: [.skipsHiddenFiles]
-        ) else {
-            return nil
+        ) {
+            for case let child as URL in enumerator {
+                if (try? child.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true {
+                    regularFiles.append(child)
+                }
+            }
         }
+        guard !regularFiles.isEmpty else { return nil }
+
         let targetExt = (typeId.flatMap { UTType($0)?.preferredFilenameExtension } ?? fallbackExtension)?.lowercased()
-        let regularFiles = children.filter { child in
-            (try? child.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
-        }
         if let targetExt = targetExt,
            let exact = regularFiles.first(where: { $0.pathExtension.lowercased() == targetExt }) {
             return exact
         }
+
+        let prefersImage = typeId.map {
+            $0 == "com.apple.live-photo-bundle" ||
+                $0 == "com.apple.private.live-photo-bundle" ||
+                (UTType($0)?.conforms(to: .image) == true)
+        } ?? false
+        if prefersImage {
+            let imageExts: Set<String> = ["heic", "heif", "jpg", "jpeg", "png", "tiff", "tif", "webp"]
+            let imageFiles = regularFiles.filter { imageExts.contains($0.pathExtension.lowercased()) }
+            if let bestImage = imageFiles.max(by: { a, b in
+                let sa = (try? a.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+                let sb = (try? b.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+                return sa < sb
+            }) {
+                return bestImage
+            }
+        }
+
         return regularFiles.max { a, b in
             let sa = (try? a.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
             let sb = (try? b.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
@@ -1492,18 +1831,21 @@ class ShareViewController: UIViewController {
         }
 
         let staging = stagingDirectoryURL()
-        try? FileManager.default.createDirectory(at: staging.directory, withIntermediateDirectories: true, attributes: nil)
+        do {
+            try FileManager.default.createDirectory(at: staging.directory, withIntermediateDirectories: true, attributes: nil)
+        } catch {
+            recordFailureDiagnostic("mkdir staging: \(error.localizedDescription)")
+            return nil
+        }
 
-        var fileName = sanitizedDisplayFileName(
+        let uniquePrefix = "\(Int(Date().timeIntervalSince1970))_\(UUID().uuidString.prefix(8))"
+        var resolvedFileName = sanitizedDisplayFileName(
             from: url,
             typeId: typeId,
             fallbackExtension: fallbackExtension,
             suggestedName: suggestedName
         )
-        let uniquePrefix = "\(Int(Date().timeIntervalSince1970))_\(UUID().uuidString.prefix(8))"
-        var destURL = staging.directory.appendingPathComponent("\(uniquePrefix)_\(fileName)")
-
-        var copied = false
+        var resolvedDestURL = staging.directory.appendingPathComponent("\(uniquePrefix)_\(resolvedFileName)")
 
         let attemptDirect: (URL) -> Bool = { candidate in
             guard let sourceFile = self.resolveReadableSourceFile(
@@ -1513,18 +1855,29 @@ class ShareViewController: UIViewController {
             ) else {
                 return false
             }
+            let targetName: String
+            let targetDestURL: URL
             if sourceFile != candidate {
-                fileName = self.sanitizedDisplayFileName(
+                targetName = self.sanitizedDisplayFileName(
                     from: sourceFile,
                     typeId: typeId,
                     fallbackExtension: fallbackExtension,
                     suggestedName: suggestedName
                 )
-                destURL = staging.directory.appendingPathComponent("\(uniquePrefix)_\(fileName)")
+                targetDestURL = staging.directory.appendingPathComponent("\(uniquePrefix)_\(targetName)")
+            } else {
+                targetName = resolvedFileName
+                targetDestURL = resolvedDestURL
             }
-            return self.copyFileResolvingSymlinksAndPermissions(from: sourceFile, to: destURL)
+            guard self.copyFileResolvingSymlinksAndPermissions(from: sourceFile, to: targetDestURL) else {
+                return false
+            }
+            resolvedFileName = targetName
+            resolvedDestURL = targetDestURL
+            return true
         }
 
+        var copied = false
         let attemptCoordinated: (NSFileCoordinator.ReadingOptions) -> Void = { options in
             var coordError: NSError?
             let coordinator = NSFileCoordinator(filePresenter: nil)
@@ -1543,9 +1896,13 @@ class ShareViewController: UIViewController {
         }
 
         if coordinateFileAccess {
+            ensureLocalUbiquitousFileIfNeeded(at: url)
             attemptCoordinated(.withoutChanges)
             if !copied {
                 attemptCoordinated([])
+            }
+            if !copied {
+                attemptCoordinated(.forUploading)
             }
             if !copied {
                 copied = attemptDirect(url)
@@ -1553,29 +1910,34 @@ class ShareViewController: UIViewController {
         } else {
             copied = attemptDirect(url)
             if !copied {
+                ensureLocalUbiquitousFileIfNeeded(at: url)
                 attemptCoordinated(.withoutChanges)
             }
             if !copied {
                 attemptCoordinated([])
             }
+            if !copied {
+                attemptCoordinated(.forUploading)
+            }
         }
 
         guard copied else {
+            recordFailureDiagnostic("unreadable(\(url.lastPathComponent))")
             return nil
         }
 
         if staging.isTemporary {
-            syncQueue.sync { stagedTempFileURLs.append(destURL) }
+            syncQueue.sync { stagedTempFileURLs.append(resolvedDestURL) }
         }
 
-        let attributes = try? FileManager.default.attributesOfItem(atPath: destURL.path)
+        let attributes = try? FileManager.default.attributesOfItem(atPath: resolvedDestURL.path)
         let fileSize = attributes?[.size] as? Int64 ?? 0
 
         return [
             "type": "file",
-            "name": fileName,
-            "localPath": destURL.path,
-            "mimeType": destURL.mimeType(fallbackTypeId: typeId),
+            "name": resolvedFileName,
+            "localPath": resolvedDestURL.path,
+            "mimeType": resolvedDestURL.mimeType(fallbackTypeId: typeId),
             "size": fileSize
         ]
     }
@@ -1615,6 +1977,7 @@ class ShareViewController: UIViewController {
                 "size": Int64(data.count)
             ]
         } catch {
+            recordFailureDiagnostic("writeData(\(fileName)): \(error.localizedDescription)")
             return nil
         }
     }
@@ -1761,7 +2124,7 @@ class ShareViewController: UIViewController {
     ) -> (url: URL?, oversizedBytes: Int64?) {
         guard !rawItems.isEmpty else { return (nil, nil) }
 
-        let items = shrinkOversizedImagesIfNeeded(rawItems)
+        let items = shrinkOversizedImagesIfNeeded(rawItems, maxImageBytes: Self.maxPasteboardTotalBytes)
         var totalFileBytes: Int64 = 0
         var hasFiles = false
 
@@ -1786,10 +2149,28 @@ class ShareViewController: UIViewController {
             return (nil, totalFileBytes)
         }
 
-        return (stageItemsToPasteboard(items), nil)
+        if let pasteboardUrl = stageItemsToPasteboard(items) {
+            return (pasteboardUrl, nil)
+        }
+
+        // If multi-chunk pasteboard staging failed for a large image, retry after compressing to single-item threshold.
+        if totalFileBytes > Self.singlePasteboardItemThresholdBytes {
+            let compacted = shrinkOversizedImagesIfNeeded(
+                items,
+                maxImageBytes: Self.singlePasteboardItemThresholdBytes
+            )
+            if let retryUrl = stageItemsToPasteboard(compacted) {
+                return (retryUrl, nil)
+            }
+        }
+
+        return (nil, nil)
     }
 
-    private func shrinkOversizedImagesIfNeeded(_ items: [[String: Any]]) -> [[String: Any]] {
+    private func shrinkOversizedImagesIfNeeded(
+        _ items: [[String: Any]],
+        maxImageBytes: Int64
+    ) -> [[String: Any]] {
         return items.map { item in
             guard (item["type"] as? String) == "file",
                   let localPath = item["localPath"] as? String,
@@ -1797,14 +2178,14 @@ class ShareViewController: UIViewController {
                   mimeType.lowercased().hasPrefix("image/"),
                   let attrs = try? FileManager.default.attributesOfItem(atPath: localPath),
                   let fileSize = attrs[.size] as? Int64,
-                  fileSize > Self.maxPasteboardTotalBytes else {
+                  fileSize > maxImageBytes else {
                 return item
             }
 
             let compressedData: Data? = autoreleasepool {
                 guard let image = UIImage(contentsOfFile: localPath),
                       let jpegData = image.jpegData(compressionQuality: 0.85),
-                      Int64(jpegData.count) <= Self.maxPasteboardTotalBytes else {
+                      Int64(jpegData.count) <= maxImageBytes else {
                     return nil
                 }
                 return jpegData
@@ -1831,6 +2212,7 @@ class ShareViewController: UIViewController {
                 updated["size"] = Int64(jpegData.count)
                 return updated
             } catch {
+                recordFailureDiagnostic("shrinkImage(\(sourceURL.lastPathComponent)): \(error.localizedDescription)")
                 return item
             }
         }
@@ -1840,8 +2222,15 @@ class ShareViewController: UIViewController {
         var payloadItems: [[String: Any]] = []
         for item in items {
             if (item["type"] as? String) == "file" {
-                guard let localPath = item["localPath"] as? String,
-                      let fileData = try? Data(contentsOf: URL(fileURLWithPath: localPath)) else {
+                guard let localPath = item["localPath"] as? String else {
+                    recordFailureDiagnostic("Inline payload missing localPath")
+                    return nil
+                }
+                let fileData: Data
+                do {
+                    fileData = try Data(contentsOf: URL(fileURLWithPath: localPath))
+                } catch {
+                    recordFailureDiagnostic("Inline payload read failed: \(error.localizedDescription)")
                     return nil
                 }
                 var encodedItem: [String: Any] = [
@@ -1861,6 +2250,7 @@ class ShareViewController: UIViewController {
         }
 
         guard let jsonData = try? JSONSerialization.data(withJSONObject: payloadItems, options: []) else {
+            recordFailureDiagnostic("Inline payload JSON serialization failed")
             return nil
         }
         let base64Url = jsonData.base64EncodedString()
@@ -1872,7 +2262,11 @@ class ShareViewController: UIViewController {
         components.scheme = "ketion"
         components.host = "share"
         components.queryItems = [URLQueryItem(name: "payload", value: base64Url)]
-        return components.url
+        guard let url = components.url else {
+            recordFailureDiagnostic("Inline payload URL construction failed")
+            return nil
+        }
+        return url
     }
 
     private func stageItemsToPasteboard(_ items: [[String: Any]]) -> URL? {
@@ -1887,7 +2281,12 @@ class ShareViewController: UIViewController {
             }
         }
 
-        // Fast single-item path for smaller files (<= 8 MB)
+        let pasteboardOptions: [UIPasteboard.OptionsKey: Any] = [
+            .localOnly: true,
+            .expirationDate: Date().addingTimeInterval(300)
+        ]
+
+        // Fast single-item path for smaller files (<= 2 MB)
         if totalFileBytes <= Self.singlePasteboardItemThresholdBytes {
             var manifestItems: [[String: Any]] = []
             var pasteboardDict: [String: Any] = [:]
@@ -1898,10 +2297,14 @@ class ShareViewController: UIViewController {
                 if (item["type"] as? String) == "file" {
                     guard let localPath = item["localPath"] as? String else { continue }
                     let loaded: Bool = autoreleasepool {
-                        guard let fileData = try? Data(
-                            contentsOf: URL(fileURLWithPath: localPath),
-                            options: .mappedIfSafe
-                        ) else {
+                        let fileData: Data
+                        do {
+                            fileData = try Data(
+                                contentsOf: URL(fileURLWithPath: localPath),
+                                options: .mappedIfSafe
+                            )
+                        } catch {
+                            self.recordFailureDiagnostic("Pasteboard read failed: \(error.localizedDescription)")
                             return false
                         }
                         let key = "\(Self.pasteboardFileTypePrefix)\(fileIndex)"
@@ -1926,6 +2329,7 @@ class ShareViewController: UIViewController {
 
             guard stagedAny,
                   let manifestData = try? JSONSerialization.data(withJSONObject: manifestItems, options: []) else {
+                recordFailureDiagnostic("Pasteboard manifest serialization failed")
                 return nil
             }
 
@@ -1933,12 +2337,10 @@ class ShareViewController: UIViewController {
             pasteboardDict[Self.pasteboardTokenType] = Data(token.utf8)
             pasteboardDict[Self.pasteboardManifestType] = manifestData
 
-            UIPasteboard.general.setItems(
-                [pasteboardDict],
-                options: [.expirationDate: Date().addingTimeInterval(300)]
-            )
+            UIPasteboard.general.setItems([pasteboardDict], options: pasteboardOptions)
 
             guard UIPasteboard.general.contains(pasteboardTypes: [Self.pasteboardTokenType]) else {
+                recordFailureDiagnostic("UIPasteboard rejected single share payload (\(totalFileBytes) bytes)")
                 return nil
             }
 
@@ -1952,8 +2354,8 @@ class ShareViewController: UIViewController {
             return components.url
         }
 
-        // Chunked streaming path for larger files (> 8 MB, e.g. 64.5 MB videos/PDFs)
-        // Keeps extension peak RAM around ~8-16 MB to avoid Jetsam OOM kills.
+        // Chunked streaming path for larger files (> 2 MB, e.g. HEIC/videos/PDFs)
+        // Keeps extension peak RAM low and each XPC write small to avoid Jetsam & pasteboardd rejections.
         var manifestItems: [[String: Any]] = []
         var fileIndex = 0
         var stagedAny = false
@@ -1965,6 +2367,7 @@ class ShareViewController: UIViewController {
                 let fileURL = URL(fileURLWithPath: localPath)
                 guard let attrs = try? FileManager.default.attributesOfItem(atPath: localPath),
                       let fileSize = attrs[.size] as? Int64 else {
+                    recordFailureDiagnostic("Pasteboard chunk stat failed for \(fileURL.lastPathComponent)")
                     return nil
                 }
                 let keyPrefix = "\(Self.pasteboardFileTypePrefix)\(fileIndex)"
@@ -1992,6 +2395,7 @@ class ShareViewController: UIViewController {
 
         guard stagedAny,
               let manifestData = try? JSONSerialization.data(withJSONObject: manifestItems, options: []) else {
+            recordFailureDiagnostic("Pasteboard chunk manifest serialization failed")
             return nil
         }
 
@@ -2001,11 +2405,13 @@ class ShareViewController: UIViewController {
                 Self.pasteboardTokenType: Data(token.utf8),
                 Self.pasteboardManifestType: manifestData
             ]],
-            options: [.expirationDate: Date().addingTimeInterval(300)]
+            options: pasteboardOptions
         )
 
+        var lastChunkKey: String?
         for entry in chunkedFiles {
             guard let handle = try? FileHandle(forReadingFrom: entry.url) else {
+                recordFailureDiagnostic("Pasteboard chunk open failed for \(entry.url.lastPathComponent)")
                 UIPasteboard.general.items = []
                 return nil
             }
@@ -2029,17 +2435,22 @@ class ShareViewController: UIViewController {
                         }
                     }
                     let chunkKey = "\(entry.prefix).\(chunkIndex)"
+                    lastChunkKey = chunkKey
                     UIPasteboard.general.addItems([[chunkKey: chunkData]])
                     return true
                 }
                 if !wroteChunk {
+                    recordFailureDiagnostic("Pasteboard chunk read failed at \(entry.url.lastPathComponent)#\(chunkIndex)")
                     UIPasteboard.general.items = []
                     return nil
                 }
             }
         }
 
-        guard UIPasteboard.general.contains(pasteboardTypes: [Self.pasteboardTokenType]) else {
+        guard UIPasteboard.general.contains(pasteboardTypes: [Self.pasteboardTokenType]),
+              lastChunkKey == nil || UIPasteboard.general.contains(pasteboardTypes: [lastChunkKey!]) else {
+            recordFailureDiagnostic("UIPasteboard rejected chunked payload (\(totalFileBytes) bytes)")
+            UIPasteboard.general.items = []
             return nil
         }
 

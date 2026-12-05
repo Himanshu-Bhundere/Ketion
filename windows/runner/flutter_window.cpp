@@ -32,6 +32,8 @@ std::string InferMimeTypeFromFilename(const std::string& filename) {
   if (ext == "svg") return "image/svg+xml";
   if (ext == "heic") return "image/heic";
   if (ext == "heif") return "image/heif";
+  if (ext == "avif") return "image/avif";
+  if (ext == "dng") return "image/x-adobe-dng";
   if (ext == "tif" || ext == "tiff") return "image/tiff";
   if (ext == "ico") return "image/x-icon";
   if (ext == "mp4") return "video/mp4";
@@ -61,6 +63,12 @@ std::string InferMimeTypeFromFilename(const std::string& filename) {
   if (ext == "json") return "application/json";
   if (ext == "xml") return "application/xml";
   if (ext == "zip") return "application/zip";
+  if (ext == "doc") return "application/msword";
+  if (ext == "docx") return "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+  if (ext == "xls") return "application/vnd.ms-excel";
+  if (ext == "xlsx") return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+  if (ext == "ppt") return "application/vnd.ms-powerpoint";
+  if (ext == "pptx") return "application/vnd.openxmlformats-officedocument.presentationml.presentation";
   return "application/octet-stream";
 }
 
@@ -96,6 +104,9 @@ std::string DecodeFileUriToPath(const std::string& uri) {
   if (path.size() >= 3 && path[0] == '/' &&
       std::isalpha(static_cast<unsigned char>(path[1])) && path[2] == ':') {
     path = path.substr(1);
+  } else if (path.size() >= 2 &&
+             std::isalpha(static_cast<unsigned char>(path[0])) && path[1] == ':') {
+    // Handle two-slash file URIs such as file://C:/Users/...
   } else if (!path.empty() && path[0] != '/') {
     is_unc = true;
   }

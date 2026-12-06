@@ -496,11 +496,11 @@ class SceneDelegate: FlutterSceneDelegate {
     from pasteboard: UIPasteboard,
     type: String
   ) -> Data? {
-    if let itemSet = pasteboard.itemSet(withPasteboardTypes: [type]),
-       let first = pasteboard.data(forPasteboardType: type, inItemSet: itemSet)?.first {
-      return first
+    // Only read via itemSet index so we never issue a duplicate pasteboard access when paste permission is denied.
+    guard let itemSet = pasteboard.itemSet(withPasteboardTypes: [type]) else {
+      return nil
     }
-    return pasteboard.data(forPasteboardType: type)
+    return pasteboard.data(forPasteboardType: type, inItemSet: itemSet)?.first
   }
 
   private static func readPasteboardShare(expectedToken: String) -> [[String: Any]]? {
@@ -514,6 +514,13 @@ class SceneDelegate: FlutterSceneDelegate {
     }
 
     var results: [[String: Any]] = []
+    var createdLocalPaths: [String] = []
+    let cleanupPartialFiles: () -> Void = {
+      for path in createdLocalPaths {
+        try? FileManager.default.removeItem(atPath: path)
+      }
+    }
+
     for entry in manifest {
       let type = entry["type"] as? String
       if type == "file",
@@ -529,18 +536,28 @@ class SceneDelegate: FlutterSceneDelegate {
           fileName: name,
           mimeType: mimeType
         ) else {
+          cleanupPartialFiles()
           return nil
+        }
+        if let localPath = saved["localPath"] as? String {
+          createdLocalPaths.append(localPath)
         }
         results.append(saved)
       } else if type == "file", let fileKey = entry["pasteboardFileKey"] as? String {
         guard let fileData = readPasteboardChunkData(from: pasteboard, type: fileKey) else {
+          cleanupPartialFiles()
           return nil
         }
         let name = (entry["name"] as? String) ?? "shared_file.bin"
         let mimeType = (entry["mimeType"] as? String) ?? "application/octet-stream"
-        if let saved = persistIncomingFileData(fileData, fileName: name, mimeType: mimeType) {
-          results.append(saved)
+        guard let saved = persistIncomingFileData(fileData, fileName: name, mimeType: mimeType) else {
+          cleanupPartialFiles()
+          return nil
         }
+        if let localPath = saved["localPath"] as? String {
+          createdLocalPaths.append(localPath)
+        }
+        results.append(saved)
       } else {
         results.append(entry)
       }

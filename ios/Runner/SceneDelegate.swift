@@ -853,6 +853,12 @@ class SceneDelegate: FlutterSceneDelegate {
       return nil
     }
 
+    // copyItem preserves the source file's mtime; refresh it so cache pruning only removes stale copies.
+    try? fileManager.setAttributes(
+      [.modificationDate: Date()],
+      ofItemAtPath: destinationUrl.path
+    )
+
     let attributes = try? fileManager.attributesOfItem(atPath: destinationUrl.path)
     let fileSize = attributes?[.size] as? Int64 ?? 0
 

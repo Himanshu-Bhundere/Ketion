@@ -3,6 +3,7 @@ import Social
 import MobileCoreServices
 import UniformTypeIdentifiers
 import AVFoundation
+import ImageIO
 import ObjectiveC
 
 @objc(ShareViewController)
@@ -2135,25 +2136,28 @@ class ShareViewController: UIViewController {
         }
     }
 
+    private func totalFileSize(of items: [[String: Any]]) -> Int64 {
+        var totalBytes: Int64 = 0
+        for item in items where (item["type"] as? String) == "file" {
+            if let localPath = item["localPath"] as? String,
+               let attrs = try? FileManager.default.attributesOfItem(atPath: localPath),
+               let size = attrs[.size] as? Int64 {
+                totalBytes += size
+            } else if let reportedSize = item["size"] as? Int64 {
+                totalBytes += reportedSize
+            }
+        }
+        return totalBytes
+    }
+
     private func prepareFallbackLaunchUrl(
         for rawItems: [[String: Any]]
     ) -> (url: URL?, oversizedBytes: Int64?) {
         guard !rawItems.isEmpty else { return (nil, nil) }
 
         let items = shrinkOversizedImagesIfNeeded(rawItems, maxImageBytes: Self.maxPasteboardTotalBytes)
-        var totalFileBytes: Int64 = 0
-        var hasFiles = false
-
-        for item in items where (item["type"] as? String) == "file" {
-            hasFiles = true
-            if let localPath = item["localPath"] as? String,
-               let attrs = try? FileManager.default.attributesOfItem(atPath: localPath),
-               let size = attrs[.size] as? Int64 {
-                totalFileBytes += size
-            } else if let reportedSize = item["size"] as? Int64 {
-                totalFileBytes += reportedSize
-            }
-        }
+        let hasFiles = items.contains { ($0["type"] as? String) == "file" }
+        let totalFileBytes = totalFileSize(of: items)
 
         if !hasFiles || totalFileBytes <= Self.maxInlineFileTotalBytes {
             if let inlineUrl = buildInlinePayloadUrl(for: items) {
@@ -2175,12 +2179,109 @@ class ShareViewController: UIViewController {
                 items,
                 maxImageBytes: Self.singlePasteboardItemThresholdBytes
             )
-            if let retryUrl = stageItemsToPasteboard(compacted) {
+            let compactedFileBytes = totalFileSize(of: compacted)
+            if compactedFileBytes < totalFileBytes,
+               let retryUrl = stageItemsToPasteboard(compacted) {
                 return (retryUrl, nil)
             }
         }
 
         return (nil, nil)
+    }
+
+    private func downsampledImage(from source: CGImageSource, maxPixelSize: Int) -> UIImage? {
+        let options: [CFString: Any] = [
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: false
+        ]
+        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+            return nil
+        }
+        return UIImage(cgImage: cgImage)
+    }
+
+    private func resizedImage(_ image: UIImage, maxDimension: CGFloat) -> UIImage {
+        let maxSide = max(image.size.width, image.size.height)
+        guard maxSide > maxDimension, maxSide > 0 else { return image }
+        let scale = maxDimension / maxSide
+        let targetSize = CGSize(
+            width: max(1, (image.size.width * scale).rounded(.down)),
+            height: max(1, (image.size.height * scale).rounded(.down))
+        )
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1.0
+        format.opaque = true
+        return UIGraphicsImageRenderer(size: targetSize, format: format).image { _ in
+            image.draw(in: CGRect(origin: .zero, size: targetSize))
+        }
+    }
+
+    private func compressImageFile(at sourceURL: URL, maxBytes: Int64) -> Data? {
+        if let imageSource = CGImageSourceCreateWithURL(sourceURL as CFURL, nil) {
+            let props = CGImageSourceCopyPropertiesAtIndex(imageSource, 0, nil) as? [CFString: Any]
+            let pixelWidth = (props?[kCGImagePropertyPixelWidth] as? NSNumber)?.int64Value ?? 0
+            let pixelHeight = (props?[kCGImagePropertyPixelHeight] as? NSNumber)?.int64Value ?? 0
+            let totalPixels = pixelWidth * pixelHeight
+
+            // Only decode full bitmap into RAM if <= 16 MP (avoids Jetsam on 48 MP photos).
+            if totalPixels > 0 && totalPixels <= 16_000_000 {
+                let fullResFit: Data? = autoreleasepool {
+                    guard let image = UIImage(contentsOfFile: sourceURL.path) else { return nil }
+                    for quality in [CGFloat(0.85), CGFloat(0.72), CGFloat(0.55)] {
+                        if let data = image.jpegData(compressionQuality: quality),
+                           Int64(data.count) <= maxBytes {
+                            return data
+                        }
+                    }
+                    return nil
+                }
+                if let fit = fullResFit {
+                    return fit
+                }
+            }
+
+            for maxPixels in [2560, 1920, 1280] {
+                let scaledFit: Data? = autoreleasepool {
+                    guard let thumb = downsampledImage(from: imageSource, maxPixelSize: maxPixels) else {
+                        return nil
+                    }
+                    for quality in [CGFloat(0.82), CGFloat(0.68), CGFloat(0.55)] {
+                        if let data = thumb.jpegData(compressionQuality: quality),
+                           Int64(data.count) <= maxBytes {
+                            return data
+                        }
+                    }
+                    return nil
+                }
+                if let fit = scaledFit {
+                    return fit
+                }
+            }
+            return nil
+        }
+
+        // Fallback if ImageIO cannot open the source file directly.
+        return autoreleasepool {
+            guard let image = UIImage(contentsOfFile: sourceURL.path) else { return nil }
+            for quality in [CGFloat(0.85), CGFloat(0.72), CGFloat(0.55)] {
+                if let data = image.jpegData(compressionQuality: quality),
+                   Int64(data.count) <= maxBytes {
+                    return data
+                }
+            }
+            for maxDim in [CGFloat(2560), CGFloat(1920), CGFloat(1280)] {
+                let scaled = resizedImage(image, maxDimension: maxDim)
+                for quality in [CGFloat(0.82), CGFloat(0.68)] {
+                    if let data = scaled.jpegData(compressionQuality: quality),
+                       Int64(data.count) <= maxBytes {
+                        return data
+                    }
+                }
+            }
+            return nil
+        }
     }
 
     private func shrinkOversizedImagesIfNeeded(
@@ -2198,19 +2299,10 @@ class ShareViewController: UIViewController {
                 return item
             }
 
-            let compressedData: Data? = autoreleasepool {
-                guard let image = UIImage(contentsOfFile: localPath),
-                      let jpegData = image.jpegData(compressionQuality: 0.85),
-                      Int64(jpegData.count) <= maxImageBytes else {
-                    return nil
-                }
-                return jpegData
-            }
-            guard let jpegData = compressedData else {
+            let sourceURL = URL(fileURLWithPath: localPath)
+            guard let jpegData = compressImageFile(at: sourceURL, maxBytes: maxImageBytes) else {
                 return item
             }
-
-            let sourceURL = URL(fileURLWithPath: localPath)
             let baseName = (sourceURL.lastPathComponent as NSString).deletingPathExtension
             let destURL = sourceURL.deletingLastPathComponent().appendingPathComponent("\(baseName).jpg")
             do {
@@ -2286,16 +2378,7 @@ class ShareViewController: UIViewController {
     }
 
     private func stageItemsToPasteboard(_ items: [[String: Any]]) -> URL? {
-        var totalFileBytes: Int64 = 0
-        for item in items where (item["type"] as? String) == "file" {
-            if let localPath = item["localPath"] as? String,
-               let attrs = try? FileManager.default.attributesOfItem(atPath: localPath),
-               let size = attrs[.size] as? Int64 {
-                totalFileBytes += size
-            } else if let reportedSize = item["size"] as? Int64 {
-                totalFileBytes += reportedSize
-            }
-        }
+        let totalFileBytes = totalFileSize(of: items)
 
         let pasteboardOptions: [UIPasteboard.OptionsKey: Any] = [
             .localOnly: true,
@@ -2424,14 +2507,20 @@ class ShareViewController: UIViewController {
             options: pasteboardOptions
         )
 
-        var lastChunkKey: String?
+        var writtenChunkKeys: [String] = []
         for entry in chunkedFiles {
             guard let handle = try? FileHandle(forReadingFrom: entry.url) else {
                 recordFailureDiagnostic("Pasteboard chunk open failed for \(entry.url.lastPathComponent)")
                 UIPasteboard.general.items = []
                 return nil
             }
-            defer { try? handle.close() }
+            defer {
+                if #available(iOS 13.4, *) {
+                    try? handle.close()
+                } else {
+                    handle.closeFile()
+                }
+            }
 
             for chunkIndex in 0..<entry.chunkCount {
                 let wroteChunk: Bool = autoreleasepool {
@@ -2451,7 +2540,7 @@ class ShareViewController: UIViewController {
                         }
                     }
                     let chunkKey = "\(entry.prefix).\(chunkIndex)"
-                    lastChunkKey = chunkKey
+                    writtenChunkKeys.append(chunkKey)
                     UIPasteboard.general.addItems([[chunkKey: chunkData]])
                     return true
                 }
@@ -2463,9 +2552,19 @@ class ShareViewController: UIViewController {
             }
         }
 
-        guard UIPasteboard.general.contains(pasteboardTypes: [Self.pasteboardTokenType]),
-              lastChunkKey == nil || UIPasteboard.general.contains(pasteboardTypes: [lastChunkKey!]) else {
-            recordFailureDiagnostic("UIPasteboard rejected chunked payload (\(totalFileBytes) bytes)")
+        // contains(pasteboardTypes:) checks only items[0], whereas chunks live in items[1...]; use inItemSet: nil to inspect all items.
+        let hasHeader = UIPasteboard.general.contains(pasteboardTypes: [Self.pasteboardTokenType]) &&
+            UIPasteboard.general.contains(pasteboardTypes: [Self.pasteboardManifestType])
+        let missingChunkKey = writtenChunkKeys.first { chunkKey in
+            !UIPasteboard.general.contains(pasteboardTypes: [chunkKey], inItemSet: nil)
+        }
+        guard hasHeader, missingChunkKey == nil else {
+            let missingDetail = missingChunkKey ?? "header"
+            let actualCount = UIPasteboard.general.numberOfItems
+            let expectedCount = 1 + writtenChunkKeys.count
+            recordFailureDiagnostic(
+                "UIPasteboard rejected chunked payload (\(totalFileBytes) bytes; missing=\(missingDetail); items=\(actualCount)/\(expectedCount))"
+            )
             UIPasteboard.general.items = []
             return nil
         }

@@ -65,6 +65,7 @@ class ShareViewController: UIViewController {
 
     private func processIncomingShare() {
         syncQueue.sync { failureDiagnostics.removeAll() }
+        cleanupOldSharedFiles()
         guard let items = extensionContext?.inputItems as? [NSExtensionItem] else {
             completeExtension()
             return
@@ -114,7 +115,6 @@ class ShareViewController: UIViewController {
                 return extractedItems
             }
 
-            self.cleanupOldSharedFiles()
             let savedToAppGroup = self.savePendingShares(finalItems)
             if savedToAppGroup, let launchUrl = URL(string: "ketion://share") {
                 self.openHostAppAndComplete(with: launchUrl)
@@ -1926,6 +1926,12 @@ class ShareViewController: UIViewController {
             return nil
         }
 
+        // copyItem preserves the source file's mtime; refresh it so cleanup checks reflect staging time.
+        try? FileManager.default.setAttributes(
+            [.modificationDate: Date()],
+            ofItemAtPath: resolvedDestURL.path
+        )
+
         if staging.isTemporary {
             syncQueue.sync { stagedTempFileURLs.append(resolvedDestURL) }
         }
@@ -2063,19 +2069,26 @@ class ShareViewController: UIViewController {
     }
 
     private func cleanupOldSharedFiles(olderThan interval: TimeInterval = 24 * 60 * 60) {
+        let excludedPaths = syncQueue.sync { Set(stagedTempFileURLs.map(\.path)) }
         if let groupURL = appGroupContainerURL() {
             cleanupDirectory(
                 groupURL.appendingPathComponent("shared_incoming", isDirectory: true),
-                olderThan: interval
+                olderThan: interval,
+                excludingPaths: excludedPaths
             )
         }
         cleanupDirectory(
             FileManager.default.temporaryDirectory.appendingPathComponent("ketion_share_staging", isDirectory: true),
-            olderThan: 60 * 60
+            olderThan: 60 * 60,
+            excludingPaths: excludedPaths
         )
     }
 
-    private func cleanupDirectory(_ directory: URL, olderThan interval: TimeInterval) {
+    private func cleanupDirectory(
+        _ directory: URL,
+        olderThan interval: TimeInterval,
+        excludingPaths: Set<String> = []
+    ) {
         guard let urls = try? FileManager.default.contentsOfDirectory(
             at: directory,
             includingPropertiesForKeys: [.contentModificationDateKey],
@@ -2085,6 +2098,9 @@ class ShareViewController: UIViewController {
         }
         let cutoff = Date().addingTimeInterval(-interval)
         for url in urls {
+            if excludingPaths.contains(url.path) {
+                continue
+            }
             let values = try? url.resourceValues(forKeys: [.contentModificationDateKey])
             if let modified = values?.contentModificationDate, modified < cutoff {
                 try? FileManager.default.removeItem(at: url)

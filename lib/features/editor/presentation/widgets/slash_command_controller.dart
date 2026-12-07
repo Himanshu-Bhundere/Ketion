@@ -57,7 +57,9 @@ class SlashCommandController {
   }
 
   bool handleKeyEvent(KeyEvent event) {
-    if (event is! KeyDownEvent || !isOpen) return false;
+    if ((event is! KeyDownEvent && event is! KeyRepeatEvent) || !isOpen) {
+      return false;
+    }
     if (event.logicalKey == LogicalKeyboardKey.arrowUp) {
       _selectedIndex = math.max(0, _selectedIndex - 1);
       _overlay?.markNeedsBuild();
@@ -69,8 +71,11 @@ class SlashCommandController {
       _overlay?.markNeedsBuild();
       return true;
     }
-    if (event.logicalKey == LogicalKeyboardKey.enter) {
-      selectCurrent();
+    if (event.logicalKey == LogicalKeyboardKey.enter ||
+        event.logicalKey == LogicalKeyboardKey.numpadEnter) {
+      if (event is KeyDownEvent) {
+        selectCurrent();
+      }
       return true;
     }
     if (event.logicalKey == LogicalKeyboardKey.escape) {

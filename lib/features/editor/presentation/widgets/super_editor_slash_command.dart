@@ -132,7 +132,10 @@ class SuperEditorSlashCommandController {
   }
 
   bool handleKeyEvent(KeyEvent event) {
-    if (event is! KeyDownEvent || !isOpen) return false;
+    if ((event is! KeyDownEvent && event is! KeyRepeatEvent) || !isOpen) {
+      return false;
+    }
+    final options = _options;
     if (event.logicalKey == LogicalKeyboardKey.arrowUp) {
       _selectedIndex = math.max(0, _selectedIndex - 1);
       _overlay?.markNeedsBuild();
@@ -140,12 +143,15 @@ class SuperEditorSlashCommandController {
     }
     if (event.logicalKey == LogicalKeyboardKey.arrowDown) {
       _selectedIndex =
-          math.min(math.max(0, _options.length - 1), _selectedIndex + 1);
+          math.min(math.max(0, options.length - 1), _selectedIndex + 1);
       _overlay?.markNeedsBuild();
       return true;
     }
-    if (event.logicalKey == LogicalKeyboardKey.enter) {
-      selectCurrent();
+    if (event.logicalKey == LogicalKeyboardKey.enter ||
+        event.logicalKey == LogicalKeyboardKey.numpadEnter) {
+      if (event is KeyDownEvent) {
+        selectCurrent();
+      }
       return true;
     }
     if (event.logicalKey == LogicalKeyboardKey.escape) {

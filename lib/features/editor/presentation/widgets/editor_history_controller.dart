@@ -40,9 +40,24 @@ class EditorHistoryController extends ChangeNotifier {
     super.dispose();
   }
 
+  bool _hasMeaningfulChanges(CommandTransaction transaction) {
+    if (transaction.changes.any(
+      (change) =>
+          change is! SelectionChangeEvent &&
+          change is! ComposingRegionChangeEvent,
+    )) {
+      return true;
+    }
+    return transaction.commands.any(
+      (command) =>
+          command is! ChangeSelectionCommand &&
+          command is! ChangeComposingRegionCommand,
+    );
+  }
+
   void _updateState() {
-    final newCanUndo = editor.history.isNotEmpty;
-    final newCanRedo = editor.future.isNotEmpty;
+    final newCanUndo = editor.history.any(_hasMeaningfulChanges);
+    final newCanRedo = editor.future.any(_hasMeaningfulChanges);
 
     if (_canUndo != newCanUndo || _canRedo != newCanRedo) {
       _canUndo = newCanUndo;
@@ -59,7 +74,13 @@ class EditorHistoryController extends ChangeNotifier {
     registry.takeSnapshot(document);
 
     // 2. Perform the native undo operation
-    editor.undo();
+    while (editor.history.isNotEmpty &&
+        !_hasMeaningfulChanges(editor.history.last)) {
+      editor.undo();
+    }
+    if (editor.history.isNotEmpty) {
+      editor.undo();
+    }
 
     // Note: The actual reconciliation happens in `KetionEditListener.onEdit`
     // which detects the presence of the snapshot and diffs the document.
@@ -73,7 +94,13 @@ class EditorHistoryController extends ChangeNotifier {
     registry.takeSnapshot(document);
 
     // 2. Perform the native redo operation
-    editor.redo();
+    while (editor.future.isNotEmpty &&
+        !_hasMeaningfulChanges(editor.future.last)) {
+      editor.redo();
+    }
+    if (editor.future.isNotEmpty) {
+      editor.redo();
+    }
   }
 }
 

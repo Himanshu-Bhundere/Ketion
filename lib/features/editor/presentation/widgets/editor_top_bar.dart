@@ -58,22 +58,26 @@ class EditorTopBar extends ConsumerWidget implements PreferredSizeWidget {
             return ListenableBuilder(
               listenable: historyController,
               builder: (context, _) {
-                return Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    IconButton(
-                      icon: const Icon(Icons.undo),
-                      onPressed: historyController.canUndo
-                          ? () => historyController.undo()
-                          : null,
-                    ),
-                    IconButton(
-                      icon: const Icon(Icons.redo),
-                      onPressed: historyController.canRedo
-                          ? () => historyController.redo()
-                          : null,
-                    ),
-                  ],
+                return ExcludeFocus(
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconButton(
+                        icon: const Icon(Icons.undo),
+                        tooltip: 'Undo',
+                        onPressed: historyController.canUndo
+                            ? () => historyController.undo()
+                            : null,
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.redo),
+                        tooltip: 'Redo',
+                        onPressed: historyController.canRedo
+                            ? () => historyController.redo()
+                            : null,
+                      ),
+                    ],
+                  ),
                 );
               },
             );

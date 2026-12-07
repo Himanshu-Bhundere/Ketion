@@ -783,24 +783,30 @@ ExecutionInstruction indentParagraphWhenTabPressed({
   }
 
   final hardwareKeyboard = HardwareKeyboard.instance;
-  if (hardwareKeyboard.isShiftPressed) {
+  if (hardwareKeyboard.isControlPressed ||
+      hardwareKeyboard.isAltPressed ||
+      hardwareKeyboard.isMetaPressed ||
+      hardwareKeyboard.isShiftPressed) {
     return ExecutionInstruction.continueExecution;
   }
 
   final selection = editContext.composer.selection;
-  if (selection == null || !selection.isCollapsed) {
-    return ExecutionInstruction.continueExecution;
+  if (selection == null || selection.base.nodeId != selection.extent.nodeId) {
+    return ExecutionInstruction.haltExecution;
   }
 
   final node = editContext.document.getNodeById(selection.extent.nodeId);
-  if (node == null || (node is! ParagraphNode && node is! KetionCalloutNode)) {
-    return ExecutionInstruction.continueExecution;
+  if (node == null) {
+    return ExecutionInstruction.haltExecution;
   }
 
-  // We indent the paragraph!
-  editContext.editor.execute([
-    IndentParagraphRequest(node.id),
-  ]);
+  if (node is ListItemNode) {
+    editContext.editor.execute([IndentListItemRequest(nodeId: node.id)]);
+  } else if (node is TaskNode) {
+    editContext.editor.execute([IndentTaskRequest(node.id)]);
+  } else if (node is ParagraphNode || node is KetionCalloutNode) {
+    editContext.editor.execute([IndentParagraphRequest(node.id)]);
+  }
 
   return ExecutionInstruction.haltExecution;
 }
@@ -818,24 +824,30 @@ ExecutionInstruction unindentParagraphWhenShiftTabPressed({
   }
 
   final hardwareKeyboard = HardwareKeyboard.instance;
-  if (!hardwareKeyboard.isShiftPressed) {
+  if (hardwareKeyboard.isControlPressed ||
+      hardwareKeyboard.isAltPressed ||
+      hardwareKeyboard.isMetaPressed ||
+      !hardwareKeyboard.isShiftPressed) {
     return ExecutionInstruction.continueExecution;
   }
 
   final selection = editContext.composer.selection;
-  if (selection == null || !selection.isCollapsed) {
-    return ExecutionInstruction.continueExecution;
+  if (selection == null || selection.base.nodeId != selection.extent.nodeId) {
+    return ExecutionInstruction.haltExecution;
   }
 
   final node = editContext.document.getNodeById(selection.extent.nodeId);
-  if (node == null || (node is! ParagraphNode && node is! KetionCalloutNode)) {
-    return ExecutionInstruction.continueExecution;
+  if (node == null) {
+    return ExecutionInstruction.haltExecution;
   }
 
-  // We unindent the paragraph!
-  editContext.editor.execute([
-    UnIndentParagraphRequest(node.id),
-  ]);
+  if (node is ListItemNode) {
+    editContext.editor.execute([UnIndentListItemRequest(nodeId: node.id)]);
+  } else if (node is TaskNode) {
+    editContext.editor.execute([UnIndentTaskRequest(node.id)]);
+  } else if (node is ParagraphNode || node is KetionCalloutNode) {
+    editContext.editor.execute([UnIndentParagraphRequest(node.id)]);
+  }
 
   return ExecutionInstruction.haltExecution;
 }

@@ -1692,7 +1692,15 @@ class _KetionPersistenceSupport {
                 parentNode != null &&
                 parentNode.metadata['isExpanded'] == false) {
               adapter.restoreSubtree(parentBlock.blockId);
-              parentNode.metadata['isExpanded'] = true;
+              final updatedParentMetadata = Map<String, dynamic>.from(
+                parentNode.metadata,
+              )..['isExpanded'] = true;
+              if (parentNode is ParagraphNode) {
+                document.replaceNodeById(
+                  parentNode.id,
+                  parentNode.copyAndReplaceMetadata(updatedParentMetadata),
+                );
+              }
               executor.logChanges([
                 DocumentEdit(NodeChangeEvent(parentNode.id)),
               ]);

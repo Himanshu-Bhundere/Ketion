@@ -243,6 +243,7 @@ class SuperEditorHostState extends ConsumerState<SuperEditorHost> {
           changeParagraphMetadataRequestHandler,
           ...defaultRequestHandlers.cast<EditRequestHandler>(),
         ],
+        historyGroupingPolicy: defaultMergePolicy,
         reactionPipeline: List.from(defaultEditorReactions),
         isHistoryEnabled: true,
       );
@@ -966,35 +967,49 @@ class SuperEditorHostState extends ConsumerState<SuperEditorHost> {
     return Stack(
       children: [
         Focus(
+          canRequestFocus: false,
+          skipTraversal: true,
           onFocusChange: (hasFocus) {
             if (!hasFocus) {
               _adapter.flushPendingChanges();
             }
           },
-      onKeyEvent: (node, event) {
-        if (event is KeyDownEvent) {
-          final hardwareKeyboard = HardwareKeyboard.instance;
-          final isMetaPressed = hardwareKeyboard.isMetaPressed ||
-              hardwareKeyboard.isControlPressed;
+          onKeyEvent: (node, event) {
+            if (event is KeyDownEvent || event is KeyRepeatEvent) {
+              final focusedWidget =
+                  FocusManager.instance.primaryFocus?.context?.widget;
+              final isInsideNativeTextField = focusedWidget is EditableText;
 
-          if (event.logicalKey == LogicalKeyboardKey.keyZ &&
-              isMetaPressed) {
-            final historyController =
-                ref.read(editorHistoryControllerProvider(widget.pageId));
-            if (hardwareKeyboard.isShiftPressed) {
-              historyController?.redo();
-            } else {
-              historyController?.undo();
+              if (!isInsideNativeTextField) {
+                final hardwareKeyboard = HardwareKeyboard.instance;
+                final isPrimaryShortcut = hardwareKeyboard.isMetaPressed ||
+                    hardwareKeyboard.isControlPressed;
+
+                if (isPrimaryShortcut &&
+                    !hardwareKeyboard.isAltPressed &&
+                    event.logicalKey == LogicalKeyboardKey.keyZ) {
+                  if (hardwareKeyboard.isShiftPressed) {
+                    _historyController.redo();
+                  } else {
+                    _historyController.undo();
+                  }
+                  return KeyEventResult.handled;
+                }
+                if (isPrimaryShortcut &&
+                    !hardwareKeyboard.isAltPressed &&
+                    !hardwareKeyboard.isShiftPressed &&
+                    event.logicalKey == LogicalKeyboardKey.keyY) {
+                  _historyController.redo();
+                  return KeyEventResult.handled;
+                }
+              }
+
+              if (_slashController.handleKeyEvent(event)) {
+                return KeyEventResult.handled;
+              }
             }
-            return KeyEventResult.handled;
-          }
-
-          if (_slashController.handleKeyEvent(event)) {
-            return KeyEventResult.handled;
-          }
-        }
-        return KeyEventResult.ignored;
-      },
+            return KeyEventResult.ignored;
+          },
       child: CustomScrollView(
         controller: scrollController,
         slivers: [
@@ -1187,6 +1202,44 @@ class SuperEditorHostState extends ConsumerState<SuperEditorHost> {
                 ),
               ],
               keyboardActions: [
+                ({required editContext, required keyEvent}) {
+                  if (!_isInitialized) {
+                    return ExecutionInstruction.continueExecution;
+                  }
+                  if (_slashController.handleKeyEvent(keyEvent)) {
+                    return ExecutionInstruction.haltExecution;
+                  }
+                  return ExecutionInstruction.continueExecution;
+                },
+                ({required editContext, required keyEvent}) {
+                  if (!_isInitialized) {
+                    return ExecutionInstruction.continueExecution;
+                  }
+                  if (keyEvent is! KeyDownEvent &&
+                      keyEvent is! KeyRepeatEvent) {
+                    return ExecutionInstruction.continueExecution;
+                  }
+                  final hardwareKeyboard = HardwareKeyboard.instance;
+                  final isPrimaryShortcut = hardwareKeyboard.isMetaPressed ||
+                      hardwareKeyboard.isControlPressed;
+                  if (!isPrimaryShortcut || hardwareKeyboard.isAltPressed) {
+                    return ExecutionInstruction.continueExecution;
+                  }
+                  if (keyEvent.logicalKey == LogicalKeyboardKey.keyZ) {
+                    if (hardwareKeyboard.isShiftPressed) {
+                      _historyController.redo();
+                    } else {
+                      _historyController.undo();
+                    }
+                    return ExecutionInstruction.haltExecution;
+                  }
+                  if (keyEvent.logicalKey == LogicalKeyboardKey.keyY &&
+                      !hardwareKeyboard.isShiftPressed) {
+                    _historyController.redo();
+                    return ExecutionInstruction.haltExecution;
+                  }
+                  return ExecutionInstruction.continueExecution;
+                },
                 indentParagraphWhenTabPressed,
                 unindentParagraphWhenShiftTabPressed,
                 unindentParagraphWhenBackspacePressed,

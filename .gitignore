@@ -45,3 +45,14 @@ app.*.map.json
 /android/app/release
 graphify-out/
 documentation/
+MANUAL_TESTING_GUIDE.md
+docs/images/ketion_screen_map.jpg
+docs/images/ketion_share_workflow.jpg
+Issues/Audio_playback_issues.png
+Issues/Backup_restore_failed.png
+Issues/giukjf.pdf
+Issues/ketion_backup_1797573491585.zip
+Issues/MP3_issue_note_display_assistive_ball.png
+Issues/Saving_issue_of_note.png
+Issues/Selected_Playback_speed_not_visible.png
+Issues/Table_heading_shouldbe_bold.png

@@ -245,7 +245,19 @@ class SettingsPage extends ConsumerWidget {
                         ScaffoldMessenger.of(context).showSnackBar(
                           const SnackBar(content: Text('Preparing backup...')),
                         );
-                        await ref.read(backupServiceProvider).exportBackup();
+                        final exported = await ref
+                            .read(backupServiceProvider)
+                            .exportBackup();
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).hideCurrentSnackBar();
+                          if (exported) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text('Backup exported successfully.'),
+                              ),
+                            );
+                          }
+                        }
                       } catch (e) {
                         if (context.mounted) {
                           ScaffoldMessenger.of(context).showSnackBar(
@@ -268,8 +280,17 @@ class SettingsPage extends ConsumerWidget {
                             content: Text('Select backup file...'),
                           ),
                         );
-                        await ref.read(backupServiceProvider).restoreBackup();
+                        final restored = await ref
+                            .read(backupServiceProvider)
+                            .restoreBackup();
+                        if (!restored) {
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).hideCurrentSnackBar();
+                          }
+                          return;
+                        }
                         if (context.mounted) {
+                          ScaffoldMessenger.of(context).hideCurrentSnackBar();
                           await showDialog<void>(
                             context: context,
                             barrierDismissible: false,

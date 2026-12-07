@@ -7,7 +7,8 @@ import '../providers/settings_notifier.dart';
 import '../../domain/models/app_settings_model.dart';
 
 final backupServiceProvider = Provider<BackupService>((ref) {
-  return BackupService();
+  final db = ref.watch(appDatabaseProvider);
+  return BackupService(database: db);
 });
 
 final settingsRepositoryProvider = Provider<SettingsRepository>((ref) {

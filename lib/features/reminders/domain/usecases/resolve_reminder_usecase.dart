@@ -37,12 +37,19 @@ class ResolveReminderUseCase {
 
     // Stale Event Protection
     // Note: If occurrenceTime is null (e.g. from legacy actions without payload), we bypass the check
-    if (occurrenceTime != null && reminder.reminderTime != occurrenceTime) {
-      appLogger.d(
-          'ResolveReminderUseCase: Stale event for $reminderId. Expected: ${reminder.reminderTime}, Got: $occurrenceTime',);
-      // Just cancel the stale OS notification
-      await scheduler.cancelReminder(reminderId);
-      return;
+    if (occurrenceTime != null) {
+      final matchesReminder =
+          reminder.reminderTime.isAtSameMomentAs(occurrenceTime);
+      final matchesSnooze = reminder.snoozeUntil != null &&
+          reminder.snoozeUntil!.isAtSameMomentAs(occurrenceTime);
+      if (!matchesReminder && !matchesSnooze) {
+        appLogger.d(
+          'ResolveReminderUseCase: Stale event for $reminderId. Expected: ${reminder.reminderTime}, Got: $occurrenceTime',
+        );
+        // Just cancel the stale OS notification
+        await scheduler.cancelReminder(reminderId);
+        return;
+      }
     }
 
     // Validate Action Compatibility

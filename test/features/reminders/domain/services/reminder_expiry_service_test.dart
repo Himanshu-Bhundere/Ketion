@@ -73,10 +73,14 @@ class FakeReminderRepository implements ReminderRepository {
 
 class FakeReminderScheduler implements ReminderScheduler {
   final List<String> cancelledIds = [];
+  bool throwOnCancel = false;
 
   @override
   Future<void> cancelReminder(String id) async {
     cancelledIds.add(id);
+    if (throwOnCancel) {
+      throw StateError('scheduler unavailable');
+    }
   }
 
   @override
@@ -295,6 +299,33 @@ void main() {
         expect(recurringAfter!.deleted, isFalse);
         expect(snoozedAfter!.deleted, isFalse);
       });
+
+      test(
+        'continues deleting expired reminders and alarms when cancelReminder throws',
+        () async {
+          scheduler.throwOnCancel = true;
+
+          final expiredReminder = createReminder(
+            id: 'exp-err-1',
+            reminderTime: now.subtract(const Duration(minutes: 5)),
+          );
+          final expiredAlarm = createReminder(
+            id: 'exp-err-alarm',
+            reminderTime: now.subtract(const Duration(minutes: 6)),
+            kind: ReminderKind.alarm,
+          );
+
+          repository.seed([expiredReminder, expiredAlarm]);
+
+          final count = await service.cleanupExpiredReminders(now: now);
+          expect(count, equals(2));
+
+          final reminderAfter = await repository.getReminder('exp-err-1');
+          final alarmAfter = await repository.getReminder('exp-err-alarm');
+          expect(reminderAfter!.deleted, isTrue);
+          expect(alarmAfter!.deleted, isTrue);
+        },
+      );
     });
 
     group('ReminderSnoozeReconciler', () {

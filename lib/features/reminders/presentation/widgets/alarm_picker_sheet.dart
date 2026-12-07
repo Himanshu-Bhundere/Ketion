@@ -128,17 +128,26 @@ class _AlarmPickerSheetState extends ConsumerState<AlarmPickerSheet> {
                       _selectedTime != null &&
                       !_isLoading)
                   ? () async {
+                      final dateTime = DateTime(
+                        _selectedDate!.year,
+                        _selectedDate!.month,
+                        _selectedDate!.day,
+                        _selectedTime!.hour,
+                        _selectedTime!.minute,
+                      );
+                      if (!dateTime.isAfter(DateTime.now())) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content:
+                                Text('Please choose a future date and time.'),
+                          ),
+                        );
+                        return;
+                      }
                       setState(() {
                         _isLoading = true;
                       });
                       try {
-                        final dateTime = DateTime(
-                          _selectedDate!.year,
-                          _selectedDate!.month,
-                          _selectedDate!.day,
-                          _selectedTime!.hour,
-                          _selectedTime!.minute,
-                        );
 
                         if (Platform.isAndroid) {
                           final plugin = FlutterLocalNotificationsPlugin();

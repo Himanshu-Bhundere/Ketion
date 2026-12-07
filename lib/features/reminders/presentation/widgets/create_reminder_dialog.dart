@@ -15,6 +15,7 @@ class _CreateReminderDialogState extends ConsumerState<CreateReminderDialog> {
   final _titleController = TextEditingController();
   DateTime? _selectedTime;
   String? _selectedPageId;
+  bool _isLoading = false;
 
   @override
   void dispose() {
@@ -48,7 +49,8 @@ class _CreateReminderDialogState extends ConsumerState<CreateReminderDialog> {
     }
   }
 
-  void _save() async {
+  Future<void> _save() async {
+    if (_isLoading) return;
     final title = _titleController.text.trim();
     if (title.isEmpty || _selectedTime == null || _selectedPageId == null) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -59,16 +61,43 @@ class _CreateReminderDialogState extends ConsumerState<CreateReminderDialog> {
       );
       return;
     }
+    if (!_selectedTime!.isAfter(DateTime.now())) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please choose a future date and time.'),
+        ),
+      );
+      return;
+    }
 
-    final createUseCase = ref.read(createReminderUseCaseProvider);
-    await createUseCase.execute(
-      pageId: _selectedPageId!,
-      title: title,
-      reminderTime: _selectedTime!,
-    );
+    setState(() {
+      _isLoading = true;
+    });
+    try {
+      final createUseCase = ref.read(createReminderUseCaseProvider);
+      await createUseCase.execute(
+        pageId: _selectedPageId!,
+        title: title,
+        reminderTime: _selectedTime!,
+      );
 
-    if (mounted) {
-      Navigator.of(context).pop();
+      if (mounted) {
+        Navigator.of(context).pop();
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Failed to save reminder: $e'),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+        });
+      }
     }
   }
 
@@ -137,8 +166,14 @@ class _CreateReminderDialogState extends ConsumerState<CreateReminderDialog> {
           child: const Text('Cancel'),
         ),
         ElevatedButton(
-          onPressed: _save,
-          child: const Text('Save'),
+          onPressed: _isLoading ? null : _save,
+          child: _isLoading
+              ? const SizedBox(
+                  width: 20,
+                  height: 20,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Text('Save'),
         ),
       ],
     );

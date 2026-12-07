@@ -52,6 +52,7 @@ Root: HKCU; Subkey: "Software\Classes\Applications\{#MyAppExeName}\shell\open\co
 Root: HKCU; Subkey: "Software\Classes\ketion"; ValueType: string; ValueName: ""; ValueData: "URL:Ketion Protocol"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\ketion"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\ketion\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" ""%1"""; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\CLSID\{{2663b06e-8217-48f1-8318-77f6b7c0d297}\LocalServer32"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"""; Flags: uninsdeletekey
 
 [Tasks]
 Name: "desktopicon"; \

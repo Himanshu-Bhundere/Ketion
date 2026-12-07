@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:ketion/features/reminders/domain/repositories/reminder_repository.dart';
 import 'package:ketion/features/reminders/domain/usecases/resolve_reminder_usecase.dart';
 import 'package:ketion/features/reminders/presentation/services/reminder_scheduler.dart';
@@ -36,7 +37,13 @@ class NotificationActionDispatcher {
       final pending = List<_PendingAction>.from(_pendingActions);
       _pendingActions.clear();
       for (final action in pending) {
-        handleAction(actionId: action.actionId, payload: action.payload);
+        unawaited(
+          handleAction(
+            actionId: action.actionId,
+            payload: action.payload,
+            occurrenceTime: action.occurrenceTime,
+          ),
+        );
       }
     }
   }
@@ -91,9 +98,15 @@ class NotificationActionDispatcher {
     final reminder = await _repository!.getReminder(reminderId);
     if (reminder == null) return;
 
-    if (occurrenceTime != null && reminder.reminderTime != occurrenceTime) {
-      // Stale event, ignore
-      return;
+    if (occurrenceTime != null) {
+      final matchesReminder =
+          reminder.reminderTime.isAtSameMomentAs(occurrenceTime);
+      final matchesSnooze = reminder.snoozeUntil != null &&
+          reminder.snoozeUntil!.isAtSameMomentAs(occurrenceTime);
+      if (!matchesReminder && !matchesSnooze) {
+        // Stale event, ignore
+        return;
+      }
     }
 
     final snoozeUntil = DateTime.now().add(const Duration(minutes: 10));

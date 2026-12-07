@@ -14,6 +14,35 @@
 #include "utils.h"
 
 constexpr wchar_t kKetionAppUserModelId[] = L"com.ketion.app";
+constexpr wchar_t kKetionToastActivatorClsid[] =
+    L"{2663b06e-8217-48f1-8318-77f6b7c0d297}";
+constexpr CLSID kKetionToastActivatorGuid = {
+    0x2663b06e,
+    0x8217,
+    0x48f1,
+    {0x83, 0x18, 0x77, 0xf6, 0xb7, 0xc0, 0xd2, 0x97},
+};
+
+void RegisterKetionToastComServer(const wchar_t* exePath) {
+  std::wstring commandLine = L"\"";
+  commandLine += exePath;
+  commandLine += L"\"";
+
+  std::wstring clsidKeyPath = L"Software\\Classes\\CLSID\\";
+  clsidKeyPath += kKetionToastActivatorClsid;
+  clsidKeyPath += L"\\LocalServer32";
+
+  HKEY clsidKey = nullptr;
+  if (::RegCreateKeyExW(HKEY_CURRENT_USER, clsidKeyPath.c_str(), 0, nullptr, 0,
+                        KEY_WRITE, nullptr, &clsidKey, nullptr) ==
+      ERROR_SUCCESS) {
+    ::RegSetValueExW(
+        clsidKey, nullptr, 0, REG_SZ,
+        reinterpret_cast<const BYTE*>(commandLine.c_str()),
+        static_cast<DWORD>((commandLine.size() + 1) * sizeof(wchar_t)));
+    ::RegCloseKey(clsidKey);
+  }
+}
 
 void RegisterKetionToastIdentity() {
   HRESULT identityResult =
@@ -23,6 +52,16 @@ void RegisterKetionToastIdentity() {
         L"Ketion: Failed to register Windows toast identity.\n");
     return;
   }
+
+  wchar_t exePath[MAX_PATH];
+  DWORD pathLen = ::GetModuleFileNameW(nullptr, exePath, MAX_PATH);
+  if (pathLen == 0 || pathLen >= MAX_PATH) {
+    ::OutputDebugStringW(
+        L"Ketion: Failed to retrieve executable module file name.\n");
+    return;
+  }
+
+  RegisterKetionToastComServer(exePath);
 
   PWSTR programsPath = nullptr;
   if (FAILED(::SHGetKnownFolderPath(
@@ -35,14 +74,6 @@ void RegisterKetionToastIdentity() {
   std::wstring shortcutPath(programsPath);
   ::CoTaskMemFree(programsPath);
   shortcutPath += L"\\Ketion.lnk";
-
-  wchar_t exePath[MAX_PATH];
-  DWORD pathLen = ::GetModuleFileNameW(nullptr, exePath, MAX_PATH);
-  if (pathLen == 0 || pathLen >= MAX_PATH) {
-    ::OutputDebugStringW(
-        L"Ketion: Failed to retrieve executable module file name.\n");
-    return;
-  }
 
   IShellLinkW* shellLink = nullptr;
   HRESULT hr = ::CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER,
@@ -72,15 +103,30 @@ void RegisterKetionToastIdentity() {
         ::OutputDebugStringW(
             L"Ketion: Failed to set AppUserModelID property on shortcut.\n");
       }
-      hr = propStore->Commit();
-      if (FAILED(hr)) {
-        ::OutputDebugStringW(
-            L"Ketion: Failed to commit property store on shortcut.\n");
-      }
       ::PropVariantClear(&pv);
     } else {
       ::OutputDebugStringW(
           L"Ketion: Failed to initialize PropVariant from AppUserModelId string.\n");
+    }
+
+    PROPVARIANT pvClsid;
+    hr = ::InitPropVariantFromCLSID(kKetionToastActivatorGuid, &pvClsid);
+    if (SUCCEEDED(hr)) {
+      hr = propStore->SetValue(PKEY_AppUserModel_ToastActivatorCLSID, pvClsid);
+      if (FAILED(hr)) {
+        ::OutputDebugStringW(
+            L"Ketion: Failed to set ToastActivatorCLSID property on shortcut.\n");
+      }
+      ::PropVariantClear(&pvClsid);
+    } else {
+      ::OutputDebugStringW(
+          L"Ketion: Failed to initialize PropVariant from ToastActivatorCLSID.\n");
+    }
+
+    hr = propStore->Commit();
+    if (FAILED(hr)) {
+      ::OutputDebugStringW(
+          L"Ketion: Failed to commit property store on shortcut.\n");
     }
     propStore->Release();
   } else {

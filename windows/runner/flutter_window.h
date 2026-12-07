@@ -34,6 +34,8 @@ class FlutterWindow : public Win32Window {
       assistive_ball_channel_;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
       share_channel_;
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
+      windows_notifications_channel_;
   std::unique_ptr<AssistiveBallWindow> assistive_ball_window_;
   std::vector<std::string> initial_args_;
   std::vector<flutter::EncodableMap> pending_shares_;

@@ -40,6 +40,7 @@ target_link_libraries(${BINARY_NAME} PRIVATE
   "shell32.lib"
   "propsys.lib"
   "imm32.lib"
+  "runtimeobject.lib"
 )
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
 

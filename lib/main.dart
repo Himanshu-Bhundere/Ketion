@@ -151,7 +151,7 @@ class _KetionAppState extends ConsumerState<KetionApp>
     WidgetsBinding.instance.addObserver(this);
 
     _reminderCleanupTimer = Timer.periodic(
-      const Duration(minutes: 1),
+      const Duration(seconds: 15),
       (_) => _cleanupExpiredReminders(),
     );
 
@@ -163,10 +163,22 @@ class _KetionAppState extends ConsumerState<KetionApp>
 
       await _cleanupExpiredReminders();
 
+      // Handle pending cold-start notification action (e.g. Complete/Snooze)
+      final pendingAction = NotificationBootstrap.pendingAction;
+      if (pendingAction != null) {
+        NotificationBootstrap.pendingAction = null;
+        await ref.read(notificationActionDispatcherProvider).handleAction(
+              actionId: pendingAction.actionId,
+              payload: pendingAction.reminderId,
+              occurrenceTime: pendingAction.occurrenceTime,
+            );
+      }
+
       // Handle pending cold-start navigation
       final pending = NotificationBootstrap.pendingNavigation;
       if (pending != null && pending.type == 'alarm') {
         NotificationBootstrap.pendingNavigation = null;
+        await NotificationBootstrap.bringWindowsAppToFront();
         await appRouter.pushNamed(
           Routes.alarmRingingName,
           pathParameters: {'reminderId': pending.reminderId},

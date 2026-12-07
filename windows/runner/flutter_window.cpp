@@ -1,6 +1,11 @@
 #include "flutter_window.h"
 
 #include <dwmapi.h>
+#include <roapi.h>
+#include <winstring.h>
+#include <wrl/client.h>
+#include <windows.data.xml.dom.h>
+#include <windows.ui.notifications.h>
 #include <algorithm>
 #include <cctype>
 #include <optional>
@@ -13,6 +18,141 @@
 namespace {
 
 constexpr ULONG_PTR kShareCopyDataTag = 0x4B455449;  // 'KETI'
+constexpr UINT_PTR kToastWarmupCleanupTimerId = 0x4B54;
+constexpr wchar_t kKetionAumid[] = L"com.ketion.app";
+constexpr wchar_t kToastWarmupTag[] = L"ketion-init";
+
+class ScopedHString {
+ public:
+  explicit ScopedHString(const wchar_t* value) {
+    if (value != nullptr) {
+      UINT32 length = static_cast<UINT32>(wcslen(value));
+      ::WindowsCreateString(value, length, &value_);
+    }
+  }
+  ~ScopedHString() {
+    if (value_ != nullptr) {
+      ::WindowsDeleteString(value_);
+    }
+  }
+  ScopedHString(const ScopedHString&) = delete;
+  ScopedHString& operator=(const ScopedHString&) = delete;
+
+  HSTRING get() const { return value_; }
+
+ private:
+  HSTRING value_ = nullptr;
+};
+
+bool IsWindowsToastSettingsProvisioned() {
+  HKEY settingsKey = nullptr;
+  LONG status = ::RegOpenKeyExW(
+      HKEY_CURRENT_USER,
+      L"Software\\Microsoft\\Windows\\CurrentVersion\\Notifications\\Settings\\com.ketion.app",
+      0, KEY_READ, &settingsKey);
+  if (status == ERROR_SUCCESS && settingsKey != nullptr) {
+    ::RegCloseKey(settingsKey);
+    return true;
+  }
+  return false;
+}
+
+void ClearWarmupToastHistory() {
+  ScopedHString mgrClass(
+      RuntimeClass_Windows_UI_Notifications_ToastNotificationManager);
+  Microsoft::WRL::ComPtr<
+      ABI::Windows::UI::Notifications::IToastNotificationManagerStatics2>
+      mgr2;
+  if (FAILED(::RoGetActivationFactory(mgrClass.get(), IID_PPV_ARGS(&mgr2))) ||
+      !mgr2) {
+    return;
+  }
+  Microsoft::WRL::ComPtr<
+      ABI::Windows::UI::Notifications::IToastNotificationHistory>
+      history;
+  if (FAILED(mgr2->get_History(&history)) || !history) {
+    return;
+  }
+  ScopedHString tag(kToastWarmupTag);
+  ScopedHString emptyGroup(L"");
+  ScopedHString aumid(kKetionAumid);
+  history->RemoveGroupedTagWithId(tag.get(), emptyGroup.get(), aumid.get());
+}
+
+void ProvisionWindowsToastHandler(HWND hwnd) {
+  if (IsWindowsToastSettingsProvisioned()) {
+    return;
+  }
+
+  ScopedHString xmlClass(RuntimeClass_Windows_Data_Xml_Dom_XmlDocument);
+  Microsoft::WRL::ComPtr<IInspectable> xmlInspectable;
+  if (FAILED(::RoActivateInstance(xmlClass.get(), &xmlInspectable)) ||
+      !xmlInspectable) {
+    return;
+  }
+
+  Microsoft::WRL::ComPtr<ABI::Windows::Data::Xml::Dom::IXmlDocument> xmlDoc;
+  Microsoft::WRL::ComPtr<ABI::Windows::Data::Xml::Dom::IXmlDocumentIO> xmlIo;
+  if (FAILED(xmlInspectable.As(&xmlDoc)) || FAILED(xmlInspectable.As(&xmlIo))) {
+    return;
+  }
+
+  ScopedHString xmlPayload(
+      L"<toast><visual><binding template=\"ToastGeneric\">"
+      L"<text>Ketion</text></binding></visual>"
+      L"<audio silent=\"true\"/></toast>");
+  if (FAILED(xmlIo->LoadXml(xmlPayload.get()))) {
+    return;
+  }
+
+  ScopedHString toastFactoryClass(
+      RuntimeClass_Windows_UI_Notifications_ToastNotification);
+  Microsoft::WRL::ComPtr<
+      ABI::Windows::UI::Notifications::IToastNotificationFactory>
+      toastFactory;
+  if (FAILED(::RoGetActivationFactory(toastFactoryClass.get(),
+                                      IID_PPV_ARGS(&toastFactory))) ||
+      !toastFactory) {
+    return;
+  }
+
+  Microsoft::WRL::ComPtr<ABI::Windows::UI::Notifications::IToastNotification>
+      toast;
+  if (FAILED(toastFactory->CreateToastNotification(xmlDoc.Get(), &toast)) ||
+      !toast) {
+    return;
+  }
+
+  Microsoft::WRL::ComPtr<ABI::Windows::UI::Notifications::IToastNotification2>
+      toast2;
+  if (SUCCEEDED(toast.As(&toast2)) && toast2) {
+    ScopedHString tag(kToastWarmupTag);
+    toast2->put_Tag(tag.get());
+    toast2->put_SuppressPopup(TRUE);
+  }
+
+  ScopedHString mgrClass(
+      RuntimeClass_Windows_UI_Notifications_ToastNotificationManager);
+  Microsoft::WRL::ComPtr<
+      ABI::Windows::UI::Notifications::IToastNotificationManagerStatics>
+      mgr;
+  if (FAILED(::RoGetActivationFactory(mgrClass.get(), IID_PPV_ARGS(&mgr))) ||
+      !mgr) {
+    return;
+  }
+
+  ScopedHString aumid(kKetionAumid);
+  Microsoft::WRL::ComPtr<ABI::Windows::UI::Notifications::IToastNotifier>
+      notifier;
+  if (FAILED(mgr->CreateToastNotifierWithId(aumid.get(), &notifier)) ||
+      !notifier) {
+    return;
+  }
+
+  if (SUCCEEDED(notifier->Show(toast.Get())) && hwnd != nullptr) {
+    ::SetTimer(hwnd, kToastWarmupCleanupTimerId, 500, nullptr);
+  }
+}
 
 std::string InferMimeTypeFromFilename(const std::string& filename) {
   auto dot_pos = filename.find_last_of('.');
@@ -419,6 +559,35 @@ bool FlutterWindow::OnCreate() {
     initial_args_.clear();
   }
 
+  windows_notifications_channel_ =
+      std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+          messenger, "com.ketion.app/windows_notifications",
+          &flutter::StandardMethodCodec::GetInstance());
+
+  windows_notifications_channel_->SetMethodCallHandler(
+      [this](const flutter::MethodCall<flutter::EncodableValue>& call,
+             std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>>
+                 result) {
+        const std::string& method = call.method_name();
+        if (method == "ensureToastProvisioned") {
+          ProvisionWindowsToastHandler(GetHandle());
+          result->Success();
+        } else if (method == "bringToFront") {
+          HWND hwnd = GetHandle();
+          if (hwnd != nullptr) {
+            if (::IsIconic(hwnd)) {
+              ::ShowWindow(hwnd, SW_RESTORE);
+            } else if (!::IsWindowVisible(hwnd)) {
+              ::ShowWindow(hwnd, SW_SHOW);
+            }
+            ::SetForegroundWindow(hwnd);
+          }
+          result->Success();
+        } else {
+          result->NotImplemented();
+        }
+      });
+
   assistive_ball_channel_ =
       std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
           messenger, "com.example.ketion/assistive_ball",
@@ -599,6 +768,12 @@ void FlutterWindow::OnDestroy() {
     share_channel_ready_ = false;
     share_channel_ = nullptr;
   }
+  if (windows_notifications_channel_) {
+    windows_notifications_channel_ = nullptr;
+  }
+  if (GetHandle() != nullptr) {
+    ::KillTimer(GetHandle(), kToastWarmupCleanupTimerId);
+  }
   if (assistive_ball_channel_) {
     assistive_ball_channel_ = nullptr;
   }
@@ -613,6 +788,12 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  if (message == WM_TIMER && wparam == kToastWarmupCleanupTimerId) {
+    ::KillTimer(hwnd, kToastWarmupCleanupTimerId);
+    ClearWarmupToastHistory();
+    return 0;
+  }
+
   if (message == WM_COPYDATA) {
     const auto* cds = reinterpret_cast<const COPYDATASTRUCT*>(lparam);
     if (cds && cds->dwData == kShareCopyDataTag && cds->lpData && cds->cbData > 0) {

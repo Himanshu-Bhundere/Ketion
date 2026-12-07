@@ -1,9 +1,11 @@
+import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:timezone/data/latest_all.dart' as tz;
 import 'package:timezone/timezone.dart' as tz;
-import 'package:flutter_timezone/flutter_timezone.dart';
-import 'dart:convert';
 import 'package:ketion/core/utils/logger.dart';
 import 'package:ketion/features/reminders/presentation/services/notification_action_dispatcher.dart';
 import 'package:ketion/core/router/app_router.dart';
@@ -21,24 +23,138 @@ class PendingNotificationNavigation {
   });
 }
 
+class PendingNotificationAction {
+  final String? actionId;
+  final String reminderId;
+  final DateTime? occurrenceTime;
+
+  const PendingNotificationAction({
+    required this.actionId,
+    required this.reminderId,
+    this.occurrenceTime,
+  });
+}
+
+class ParsedNotificationResponse {
+  final String reminderId;
+  final String type;
+  final DateTime? occurrenceTime;
+  final String? actionId;
+
+  const ParsedNotificationResponse({
+    required this.reminderId,
+    required this.type,
+    this.occurrenceTime,
+    this.actionId,
+  });
+}
+
 class NotificationBootstrap {
   static final FlutterLocalNotificationsPlugin plugin =
       FlutterLocalNotificationsPlugin();
+  static const MethodChannel _windowsChannel =
+      MethodChannel('com.ketion.app/windows_notifications');
 
   static PendingNotificationNavigation? pendingNavigation;
+  static PendingNotificationAction? pendingAction;
   static bool isInitialized = false;
   static String? initializationError;
+  static bool _windowsProvisioned = false;
 
   static bool get isReady => isInitialized && initializationError == null;
+
+  static Future<void> ensureWindowsToastProvisioned() async {
+    if (kIsWeb ||
+        defaultTargetPlatform != TargetPlatform.windows ||
+        _windowsProvisioned) {
+      return;
+    }
+
+    try {
+      await _windowsChannel.invokeMethod<void>('ensureToastProvisioned');
+      _windowsProvisioned = true;
+    } on MissingPluginException {
+      // Ignored in tests or environments without the Windows runner channel.
+    } catch (e) {
+      appLogger.w('Windows toast provisioning warning: $e');
+    }
+  }
+
+  static Future<void> bringWindowsAppToFront() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.windows) {
+      return;
+    }
+
+    try {
+      await _windowsChannel.invokeMethod<void>('bringToFront');
+    } on MissingPluginException {
+      // Ignored in tests or environments without the Windows runner channel.
+    } catch (e) {
+      appLogger.w('Failed to bring Windows app to front: $e');
+    }
+  }
+
+  static ParsedNotificationResponse parseNotificationResponse(
+    NotificationResponse response,
+  ) {
+    String reminderId = response.payload ?? '';
+    DateTime? occurrenceTime;
+    String type = 'reminder';
+    String? actionId;
+
+    final rawPayload = response.payload;
+    if (rawPayload != null && rawPayload.startsWith('{')) {
+      try {
+        final data = jsonDecode(rawPayload) as Map<String, dynamic>;
+        reminderId = (data['id'] as String?) ?? '';
+        occurrenceTime = data['occurrenceTime'] != null
+            ? DateTime.tryParse(data['occurrenceTime'] as String)
+            : null;
+        type = data['type'] as String? ?? 'reminder';
+        final jsonAction = data['action'] as String?;
+        if (jsonAction != null && jsonAction.isNotEmpty) {
+          actionId = jsonAction;
+        }
+      } catch (e) {
+        appLogger.w('Failed to parse notification payload: $e');
+      }
+    }
+
+    if (actionId == null &&
+        response.actionId != null &&
+        response.actionId!.isNotEmpty &&
+        response.actionId != rawPayload &&
+        response.notificationResponseType ==
+            NotificationResponseType.selectedNotificationAction) {
+      actionId = response.actionId;
+    }
+
+    return ParsedNotificationResponse(
+      reminderId: reminderId,
+      type: type,
+      occurrenceTime: occurrenceTime,
+      actionId: actionId,
+    );
+  }
 
   static Future<void> initialize() async {
     isInitialized = false;
     initializationError = null;
+    _windowsProvisioned = false;
     try {
       tz.initializeTimeZones();
-      final timezoneInfo = await FlutterTimezone.getLocalTimezone();
-      final currentTimeZone = timezoneInfo.identifier;
-      tz.setLocalLocation(tz.getLocation(currentTimeZone));
+      String currentTimeZone = 'UTC';
+      try {
+        final timezoneInfo = await FlutterTimezone.getLocalTimezone();
+        currentTimeZone = timezoneInfo.identifier;
+        if (currentTimeZone.isNotEmpty && currentTimeZone != 'Etc/Unknown') {
+          tz.setLocalLocation(tz.getLocation(currentTimeZone));
+        }
+      } catch (e) {
+        appLogger.w(
+          'Failed to resolve local timezone "$currentTimeZone", falling back to default: $e',
+        );
+      }
 
       if (kIsWeb ||
           (defaultTargetPlatform != TargetPlatform.android &&
@@ -79,6 +195,8 @@ class NotificationBootstrap {
         onDidReceiveNotificationResponse: _onNotificationResponse,
       );
 
+      await ensureWindowsToastProvisioned();
+
       isInitialized = true;
       initializationError = null;
       appLogger.i(
@@ -105,58 +223,72 @@ class NotificationBootstrap {
   }
 
   static void _onNotificationResponse(NotificationResponse response) {
-    String reminderId = response.payload ?? '';
-    DateTime? occurrenceTime;
-    String type = 'reminder';
+    final parsed = parseNotificationResponse(response);
+    if (parsed.reminderId.isEmpty) return;
 
-    if (response.payload != null && response.payload!.startsWith('{')) {
-      try {
-        final data = jsonDecode(response.payload!) as Map<String, dynamic>;
-        reminderId = data['id'] as String;
-        occurrenceTime = data['occurrenceTime'] != null
-            ? DateTime.tryParse(data['occurrenceTime'] as String)
-            : null;
-        type = data['type'] as String? ?? 'reminder';
-      } catch (e) {
-        appLogger.w('Failed to parse notification payload: $e');
+    if (parsed.actionId == null && parsed.type == 'alarm') {
+      unawaited(bringWindowsAppToFront());
+      if (rootNavigatorKey.currentContext == null) {
+        pendingNavigation = PendingNotificationNavigation(
+          reminderId: parsed.reminderId,
+          type: parsed.type,
+          occurrenceTime: parsed.occurrenceTime,
+        );
+        return;
       }
+
+      final currentPath =
+          appRouter.routerDelegate.currentConfiguration.lastOrNull?.matchedLocation;
+      if (currentPath != '/alarm-ringing/${parsed.reminderId}') {
+        unawaited(
+          appRouter.pushNamed(
+            Routes.alarmRingingName,
+            pathParameters: {'reminderId': parsed.reminderId},
+            extra: {'occurrenceTime': parsed.occurrenceTime},
+          ),
+        );
+      }
+      return;
     }
 
-    if (response.actionId == null && type == 'alarm') {
-      appRouter.pushNamed(
-        Routes.alarmRingingName,
-        pathParameters: {'reminderId': reminderId},
-        extra: {'occurrenceTime': occurrenceTime},
+    if (parsed.actionId == null) return;
+
+    final dispatcher = NotificationActionDispatcher.instance;
+    if (dispatcher == null) {
+      pendingAction = PendingNotificationAction(
+        actionId: parsed.actionId,
+        reminderId: parsed.reminderId,
+        occurrenceTime: parsed.occurrenceTime,
       );
       return;
     }
 
-    NotificationActionDispatcher.instance?.handleAction(
-      actionId: response.actionId,
-      payload: reminderId,
-      occurrenceTime: occurrenceTime,
+    unawaited(
+      dispatcher.handleAction(
+        actionId: parsed.actionId,
+        payload: parsed.reminderId,
+        occurrenceTime: parsed.occurrenceTime,
+      ),
     );
   }
 
   static void _handleInitialResponse(NotificationResponse response) {
-    final payloadStr = response.payload;
-    if (payloadStr != null) {
-      try {
-        final data = jsonDecode(payloadStr) as Map<String, dynamic>;
-        pendingNavigation = PendingNotificationNavigation(
-          reminderId: data['id'] as String,
-          type: data['type'] as String,
-          occurrenceTime: data['occurrenceTime'] != null
-              ? DateTime.parse(data['occurrenceTime'] as String)
-              : null,
-        );
-      } catch (e) {
-        // Fallback for old payloads (before symmetric payload)
-        pendingNavigation = PendingNotificationNavigation(
-          reminderId: payloadStr,
-          type: 'reminder',
-        );
-      }
+    final parsed = parseNotificationResponse(response);
+    if (parsed.reminderId.isEmpty) return;
+
+    if (parsed.actionId != null) {
+      pendingAction = PendingNotificationAction(
+        actionId: parsed.actionId,
+        reminderId: parsed.reminderId,
+        occurrenceTime: parsed.occurrenceTime,
+      );
+      return;
     }
+
+    pendingNavigation = PendingNotificationNavigation(
+      reminderId: parsed.reminderId,
+      type: parsed.type,
+      occurrenceTime: parsed.occurrenceTime,
+    );
   }
 }

@@ -22,7 +22,12 @@ class ReminderExpiryService {
       if (isExpired(reminder, now: nowUtc)) {
         await _repository.deleteReminder(reminder.id);
         if (scheduler != null) {
-          await scheduler.cancelReminder(reminder.id);
+          try {
+            await scheduler.cancelReminder(reminder.id);
+          } catch (_) {
+            // Keep deleting remaining expired reminders even if platform
+            // notification cancellation fails.
+          }
         }
         expiredCount++;
       }

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:ketion/features/reminders/presentation/providers/reminder_providers.dart';
@@ -17,6 +19,18 @@ class RemindersPage extends ConsumerStatefulWidget {
 
 class _RemindersPageState extends ConsumerState<RemindersPage> {
   ReminderFilter _filter = ReminderFilter.all;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(
+      Future<void>.microtask(() async {
+        try {
+          await ref.read(reminderExpiryServiceProvider).cleanupExpiredReminders();
+        } catch (_) {}
+      }),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {

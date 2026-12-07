@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import 'package:ketion/core/presentation/widgets/skeleton_loader.dart';
+import 'package:ketion/core/router/routes.dart';
 import 'package:ketion/core/theme/app_spacing.dart';
 import 'package:ketion/core/theme/app_typography.dart';
 import 'package:ketion/features/collections/presentation/providers/collection_providers.dart';
@@ -24,7 +26,71 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   String? _selectedTag;
   String? _selectedCollection;
   final TextEditingController _controller = TextEditingController();
+  final FocusNode _focusNode = FocusNode();
   Timer? _debounce;
+  GoRouterDelegate? _routerDelegate;
+  bool _wasOnSearchRoute = false;
+
+  bool get _isOnSearchRoute {
+    final location =
+        _routerDelegate?.currentConfiguration.lastOrNull?.matchedLocation;
+    return location == Routes.search ||
+        (location != null && location.startsWith('${Routes.search}/'));
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final nextDelegate = GoRouter.maybeOf(context)?.routerDelegate;
+    if (_routerDelegate != nextDelegate) {
+      _routerDelegate?.removeListener(_handleRouteChange);
+      _routerDelegate = nextDelegate;
+      _wasOnSearchRoute = _isOnSearchRoute;
+      _routerDelegate?.addListener(_handleRouteChange);
+    }
+  }
+
+  void _handleRouteChange() {
+    if (!mounted) return;
+    final isOnSearch = _isOnSearchRoute;
+    if (_wasOnSearchRoute && !isOnSearch) {
+      _wasOnSearchRoute = false;
+      if (SchedulerBinding.instance.schedulerPhase ==
+          SchedulerPhase.persistentCallbacks) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && !_isOnSearchRoute) {
+            _clearSearchOnExit();
+          }
+        });
+      } else {
+        _clearSearchOnExit();
+      }
+      return;
+    }
+    _wasOnSearchRoute = isOnSearch;
+  }
+
+  void _clearSearchOnExit() {
+    _debounce?.cancel();
+    if (_focusNode.hasFocus) {
+      _focusNode.unfocus();
+    }
+    final hadInput = _controller.text.isNotEmpty;
+    final hadFilters = _selectedFilter != null ||
+        _selectedTag != null ||
+        _selectedCollection != null;
+    if (hadInput) {
+      _controller.clear();
+    }
+    if (hadInput || hadFilters) {
+      setState(() {
+        _selectedFilter = null;
+        _selectedTag = null;
+        _selectedCollection = null;
+      });
+    }
+    ref.read(searchNotifierProvider.notifier).clear();
+  }
 
   void _onSearch() {
     if (_debounce?.isActive ?? false) _debounce!.cancel();
@@ -40,7 +106,9 @@ class _SearchPageState extends ConsumerState<SearchPage> {
 
   @override
   void dispose() {
+    _routerDelegate?.removeListener(_handleRouteChange);
     _debounce?.cancel();
+    _focusNode.dispose();
     _controller.dispose();
     super.dispose();
   }
@@ -56,6 +124,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       appBar: AppBar(
         title: TextField(
           controller: _controller,
+          focusNode: _focusNode,
           autofocus: true,
           decoration: InputDecoration(
             hintText: 'Search notes...',
@@ -64,13 +133,18 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                 ? IconButton(
                     icon: const Icon(Icons.clear, size: 20),
                     onPressed: () {
-                      _controller.clear();
+                      setState(() {
+                        _controller.clear();
+                      });
                       _onSearch();
                     },
                   )
                 : null,
           ),
-          onChanged: (value) => _onSearch(),
+          onChanged: (value) {
+            setState(() {});
+            _onSearch();
+          },
         ),
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(56),

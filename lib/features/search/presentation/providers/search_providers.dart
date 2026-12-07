@@ -26,6 +26,14 @@ class SearchNotifier
 
   SearchNotifier(this._searchNotes) : super(const AsyncValue.data([]));
 
+  /// Clears any pending search debounce, cancels in-flight requests,
+  /// and resets results to an empty list.
+  void clear() {
+    _debounceTimer?.cancel();
+    _currentRequestId++;
+    state = const AsyncValue.data([]);
+  }
+
   void search(
     String query, {
     String? typeFilter,
@@ -38,9 +46,7 @@ class SearchNotifier
         (typeFilter != null && typeFilter.isNotEmpty);
 
     if (trimmedQuery.isEmpty && !hasMetadataFilter) {
-      _debounceTimer?.cancel();
-      _currentRequestId++;
-      state = const AsyncValue.data([]);
+      clear();
       return;
     }
 

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:just_audio/just_audio.dart';
@@ -5,10 +7,12 @@ import '../../../../media/presentation/providers/attachment_provider.dart';
 
 class KetionAudioPlayerComponent extends ConsumerStatefulWidget {
   final String attachmentId;
+  final AudioPlayer Function()? playerFactory;
 
   const KetionAudioPlayerComponent({
     super.key,
     required this.attachmentId,
+    this.playerFactory,
   });
 
   @override
@@ -23,51 +27,124 @@ class _KetionAudioPlayerComponentState
   Duration _position = Duration.zero;
   Duration _duration = Duration.zero;
   bool _isInitialised = false;
+  bool _isInitializing = false;
+  String? _loadedPath;
+  bool _isDragging = false;
+  double _dragValue = 0.0;
+
+  StreamSubscription<Duration?>? _durationSub;
+  StreamSubscription<Duration>? _positionSub;
+  StreamSubscription<PlayerState>? _playerStateSub;
+
+  @override
+  void didUpdateWidget(covariant KetionAudioPlayerComponent oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.attachmentId != widget.attachmentId) {
+      unawaited(_disposePlayer());
+    }
+  }
+
+  Future<void> _disposePlayer() async {
+    await _durationSub?.cancel();
+    await _positionSub?.cancel();
+    await _playerStateSub?.cancel();
+    _durationSub = null;
+    _positionSub = null;
+    _playerStateSub = null;
+
+    final player = _player;
+    _player = null;
+    _loadedPath = null;
+    _isInitialised = false;
+    _isInitializing = false;
+    _isPlaying = false;
+    _position = Duration.zero;
+    _duration = Duration.zero;
+    _isDragging = false;
+    _dragValue = 0.0;
+    await player?.dispose();
+  }
 
   Future<void> _initPlayer(String filePath) async {
-    if (_player != null) return;
+    if (_isInitializing || (_isInitialised && _loadedPath == filePath)) {
+      return;
+    }
 
-    final player = AudioPlayer();
+    if (_loadedPath != null && _loadedPath != filePath) {
+      await _disposePlayer();
+    }
+
+    _isInitializing = true;
+    final player = (widget.playerFactory ?? AudioPlayer.new)();
+
     try {
-      final duration = await player.setFilePath(filePath);
-      if (mounted) {
+      _durationSub = player.durationStream.listen((duration) {
+        if (!mounted || duration == null) return;
         setState(() {
-          _player = player;
-          _duration = duration ?? Duration.zero;
-          _isInitialised = true;
+          _duration = duration;
         });
+      });
 
-        player.positionStream.listen((pos) {
-          if (mounted) {
-            setState(() => _position = pos);
+      _positionSub = player.positionStream.listen((pos) {
+        if (!mounted || _isDragging) return;
+        final resolvedDuration = player.duration;
+        setState(() {
+          if (resolvedDuration != null && resolvedDuration > Duration.zero) {
+            _duration = resolvedDuration;
+          }
+          _position = pos;
+        });
+      });
+
+      _playerStateSub = player.playerStateStream.listen((state) {
+        if (!mounted) return;
+        final resolvedDuration = player.duration;
+        setState(() {
+          if (resolvedDuration != null && resolvedDuration > Duration.zero) {
+            _duration = resolvedDuration;
+          }
+          _isPlaying = state.playing;
+          if (state.processingState == ProcessingState.completed) {
+            _isPlaying = false;
+            _position = Duration.zero;
+            unawaited(player.seek(Duration.zero));
+            unawaited(player.pause());
           }
         });
+      });
 
-        player.playerStateStream.listen((state) {
-          if (mounted) {
-            setState(() {
-              _isPlaying = state.playing;
-              if (state.processingState == ProcessingState.completed) {
-                _isPlaying = false;
-                _position = Duration.zero;
-                player.seek(Duration.zero);
-                player.pause();
-              }
-            });
-          }
-        });
+      final initialDuration = await player.setFilePath(filePath);
+      if (!mounted) {
+        await player.dispose();
+        return;
       }
-    } catch (e) {
-      // Failed to initialise — leave uninitialised
+
+      setState(() {
+        _player = player;
+        _loadedPath = filePath;
+        _duration = initialDuration ?? player.duration ?? _duration;
+        _isInitialised = true;
+        _isInitializing = false;
+      });
+    } catch (_) {
+      await _durationSub?.cancel();
+      await _positionSub?.cancel();
+      await _playerStateSub?.cancel();
+      _durationSub = null;
+      _positionSub = null;
+      _playerStateSub = null;
+      _isInitializing = false;
+      await player.dispose();
     }
   }
 
   void _togglePlayback() {
-    if (_player == null) return;
+    final player = _player;
+    if (player == null) return;
     if (_isPlaying) {
-      _player!.pause();
+      unawaited(player.pause());
     } else {
-      _player!.play();
+      unawaited(player.play());
     }
   }
 
@@ -82,7 +159,10 @@ class _KetionAudioPlayerComponentState
 
   @override
   void dispose() {
-    _player?.dispose();
+    unawaited(_durationSub?.cancel());
+    unawaited(_positionSub?.cancel());
+    unawaited(_playerStateSub?.cancel());
+    unawaited(_player?.dispose());
     super.dispose();
   }
 
@@ -117,9 +197,22 @@ class _KetionAudioPlayerComponentState
               );
             }
 
-            if (!_isInitialised) {
-              _initPlayer(localPath);
+            if ((!_isInitialised || _loadedPath != localPath) &&
+                !_isInitializing) {
+              unawaited(_initPlayer(localPath));
             }
+
+            final totalMs = _duration.inMilliseconds;
+            final currentMs = totalMs > 0
+                ? _position.inMilliseconds.clamp(0, totalMs)
+                : 0;
+            final sliderValue = _isDragging
+                ? _dragValue.clamp(0.0, 1.0)
+                : (totalMs > 0 ? (currentMs / totalMs).clamp(0.0, 1.0) : 0.0);
+            final displayPosition = _isDragging && totalMs > 0
+                ? Duration(milliseconds: (_dragValue * totalMs).round())
+                : _position;
+            final canSeek = _isInitialised && totalMs > 0;
 
             return Card(
               elevation: 0,
@@ -164,18 +257,40 @@ class _KetionAudioPlayerComponentState
                                   .surfaceContainerHighest,
                             ),
                             child: Slider(
-                              value: _duration.inMilliseconds > 0
-                                  ? _position.inMilliseconds /
-                                      _duration.inMilliseconds
-                                  : 0.0,
-                              onChanged: _isInitialised
+                              value: sliderValue,
+                              onChangeStart: canSeek
                                   ? (value) {
+                                      setState(() {
+                                        _isDragging = true;
+                                        _dragValue = value.clamp(0.0, 1.0);
+                                      });
+                                    }
+                                  : null,
+                              onChanged: canSeek
+                                  ? (value) {
+                                      final clamped = value.clamp(0.0, 1.0);
+                                      setState(() {
+                                        _isDragging = true;
+                                        _dragValue = clamped;
+                                        _position = Duration(
+                                          milliseconds:
+                                              (clamped * totalMs).round(),
+                                        );
+                                      });
+                                    }
+                                  : null,
+                              onChangeEnd: canSeek
+                                  ? (value) {
+                                      final clamped = value.clamp(0.0, 1.0);
                                       final newPos = Duration(
                                         milliseconds:
-                                            (value * _duration.inMilliseconds)
-                                                .round(),
+                                            (clamped * totalMs).round(),
                                       );
-                                      _player?.seek(newPos);
+                                      setState(() {
+                                        _isDragging = false;
+                                        _position = newPos;
+                                      });
+                                      unawaited(_player?.seek(newPos));
                                     }
                                   : null,
                             ),
@@ -184,7 +299,7 @@ class _KetionAudioPlayerComponentState
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
                               Text(
-                                _formatDuration(_position),
+                                _formatDuration(displayPosition),
                                 style: Theme.of(context).textTheme.bodySmall,
                               ),
                               Text(

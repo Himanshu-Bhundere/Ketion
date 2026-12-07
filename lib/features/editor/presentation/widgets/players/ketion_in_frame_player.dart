@@ -460,7 +460,8 @@ class _KetionInFramePlayerState extends State<KetionInFramePlayer> {
                                 padding:
                                     const EdgeInsets.symmetric(vertical: 4.0),
                                 colors: VideoProgressColors(
-                                  playedColor: Theme.of(context).primaryColor,
+                                  playedColor:
+                                      Theme.of(context).colorScheme.primary,
                                   bufferedColor: Colors.white38,
                                   backgroundColor: Colors.white24,
                                 ),
@@ -503,7 +504,9 @@ class _KetionInFramePlayerState extends State<KetionInFramePlayer> {
                                       ),
                                       decoration: BoxDecoration(
                                         color: _showSpeedMenu
-                                            ? Theme.of(context).primaryColor
+                                            ? Theme.of(context)
+                                                .colorScheme
+                                                .primary
                                             : Colors.white24,
                                         borderRadius:
                                             BorderRadius.circular(4.0),
@@ -577,15 +580,23 @@ class _KetionInFramePlayerState extends State<KetionInFramePlayer> {
                                     horizontal: 14.0,
                                     vertical: 6.0,
                                   ),
+                                  decoration: isSelected
+                                      ? BoxDecoration(
+                                          color: Theme.of(context)
+                                              .colorScheme
+                                              .primary
+                                              .withValues(alpha: 0.35),
+                                          borderRadius:
+                                              BorderRadius.circular(4.0),
+                                        )
+                                      : null,
                                   child: Row(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
                                       Text(
                                         '${speed == 1.0 ? '1.0' : speed}×',
                                         style: TextStyle(
-                                          color: isSelected
-                                              ? Theme.of(context).primaryColor
-                                              : Colors.white,
+                                          color: Colors.white,
                                           fontSize: 12,
                                           fontWeight: isSelected
                                               ? FontWeight.bold
@@ -594,11 +605,10 @@ class _KetionInFramePlayerState extends State<KetionInFramePlayer> {
                                       ),
                                       if (isSelected) ...[
                                         const SizedBox(width: 8),
-                                        Icon(
+                                        const Icon(
                                           Icons.check,
                                           size: 14,
-                                          color:
-                                              Theme.of(context).primaryColor,
+                                          color: Colors.white,
                                         ),
                                       ],
                                     ],

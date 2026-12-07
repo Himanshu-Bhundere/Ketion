@@ -193,5 +193,49 @@ void main() {
       expect(fakeController.value.position, const Duration(seconds: 42));
       expect(find.byIcon(Icons.fullscreen), findsOneWidget);
     });
+
+    testWidgets(
+        'selected playback speed remains clearly visible in Material 3 dark theme',
+        (tester) async {
+      final fakeController = FakeVideoPlayerController();
+      final darkTheme = ThemeData.dark();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: darkTheme,
+          home: Scaffold(
+            body: Center(
+              child: SizedBox(
+                width: 400,
+                child: KetionInFramePlayer(
+                  filePath: 'test/assets/sample.mp4',
+                  controller: fakeController,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Open the playback speed selector menu
+      await tester.tap(find.textContaining('×').first);
+      await tester.pumpAndSettle();
+
+      final selectedSpeedFinder = find.text('1.0×');
+      expect(selectedSpeedFinder, findsOneWidget);
+      final selectedText = tester.widget<Text>(selectedSpeedFinder);
+      expect(selectedText.style?.color, equals(Colors.white));
+      expect(
+        selectedText.style?.color,
+        isNot(equals(darkTheme.primaryColor)),
+      );
+      expect(selectedText.style?.fontWeight, equals(FontWeight.bold));
+
+      final checkFinder = find.byIcon(Icons.check);
+      expect(checkFinder, findsOneWidget);
+      final checkIcon = tester.widget<Icon>(checkFinder);
+      expect(checkIcon.color, equals(Colors.white));
+    });
   });
 }

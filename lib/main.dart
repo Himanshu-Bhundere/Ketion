@@ -236,14 +236,10 @@ class _KetionAppState extends ConsumerState<KetionApp>
           theme: AppTheme.getLightTheme(
             primaryColor: AppColors.getAccentColor(settings.accentColor.name),
             fontSizePreference: settings.fontSize,
-            highContrast: settings.highContrast,
-            reducedMotion: settings.reducedMotion,
           ),
           darkTheme: AppTheme.getDarkTheme(
             primaryColor: AppColors.getAccentColor(settings.accentColor.name),
             fontSizePreference: settings.fontSize,
-            highContrast: settings.highContrast,
-            reducedMotion: settings.reducedMotion,
           ),
           themeMode: themeMode,
           routerConfig: appRouter,

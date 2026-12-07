@@ -42,7 +42,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase.forTesting(super.connection);
 
   @override
-  int get schemaVersion => 26;
+  int get schemaVersion => 27;
 
   @override
   MigrationStrategy get migration {
@@ -423,8 +423,6 @@ class AppDatabase extends _$AppDatabase {
             appSettingsTable,
             appSettingsTable.editorAppearance,
           );
-          await m.addColumn(appSettingsTable, appSettingsTable.highContrast);
-          await m.addColumn(appSettingsTable, appSettingsTable.reducedMotion);
         }
         if (from < 15) {
           await m.addColumn(blocks, blocks.searchableText);
@@ -633,6 +631,23 @@ class AppDatabase extends _$AppDatabase {
         if (from >= 11 && from < 26) {
           await m.addColumn(attachments, attachments.originalFileSize);
           await m.addColumn(attachments, attachments.compressedFileSize);
+        }
+        if (from < 27) {
+          final columns = await customSelect(
+            'PRAGMA table_info(app_settings_table)',
+          ).get();
+          final columnNames =
+              columns.map((row) => row.read<String>('name')).toSet();
+          if (columnNames.contains('high_contrast')) {
+            await customStatement(
+              'ALTER TABLE app_settings_table DROP COLUMN high_contrast',
+            );
+          }
+          if (columnNames.contains('reduced_motion')) {
+            await customStatement(
+              'ALTER TABLE app_settings_table DROP COLUMN reduced_motion',
+            );
+          }
         }
       },
       beforeOpen: (details) async {

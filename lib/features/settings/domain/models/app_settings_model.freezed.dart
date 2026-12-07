@@ -27,8 +27,6 @@ mixin _$AppSettingsModel {
   AccentColor get accentColor => throw _privateConstructorUsedError;
   FontSizePreference get fontSize => throw _privateConstructorUsedError;
   EditorAppearance get editorAppearance => throw _privateConstructorUsedError;
-  bool get highContrast => throw _privateConstructorUsedError;
-  bool get reducedMotion => throw _privateConstructorUsedError;
   bool get assistiveBallEnabled => throw _privateConstructorUsedError;
   double get assistiveBallNormalizedX => throw _privateConstructorUsedError;
   double get assistiveBallNormalizedY => throw _privateConstructorUsedError;
@@ -59,8 +57,6 @@ abstract class $AppSettingsModelCopyWith<$Res> {
       AccentColor accentColor,
       FontSizePreference fontSize,
       EditorAppearance editorAppearance,
-      bool highContrast,
-      bool reducedMotion,
       bool assistiveBallEnabled,
       double assistiveBallNormalizedX,
       double assistiveBallNormalizedY,
@@ -90,8 +86,6 @@ class _$AppSettingsModelCopyWithImpl<$Res, $Val extends AppSettingsModel>
     Object? accentColor = null,
     Object? fontSize = null,
     Object? editorAppearance = null,
-    Object? highContrast = null,
-    Object? reducedMotion = null,
     Object? assistiveBallEnabled = null,
     Object? assistiveBallNormalizedX = null,
     Object? assistiveBallNormalizedY = null,
@@ -127,14 +121,6 @@ class _$AppSettingsModelCopyWithImpl<$Res, $Val extends AppSettingsModel>
           ? _value.editorAppearance
           : editorAppearance // ignore: cast_nullable_to_non_nullable
               as EditorAppearance,
-      highContrast: null == highContrast
-          ? _value.highContrast
-          : highContrast // ignore: cast_nullable_to_non_nullable
-              as bool,
-      reducedMotion: null == reducedMotion
-          ? _value.reducedMotion
-          : reducedMotion // ignore: cast_nullable_to_non_nullable
-              as bool,
       assistiveBallEnabled: null == assistiveBallEnabled
           ? _value.assistiveBallEnabled
           : assistiveBallEnabled // ignore: cast_nullable_to_non_nullable
@@ -175,8 +161,6 @@ abstract class _$$AppSettingsModelImplCopyWith<$Res>
       AccentColor accentColor,
       FontSizePreference fontSize,
       EditorAppearance editorAppearance,
-      bool highContrast,
-      bool reducedMotion,
       bool assistiveBallEnabled,
       double assistiveBallNormalizedX,
       double assistiveBallNormalizedY,
@@ -204,8 +188,6 @@ class __$$AppSettingsModelImplCopyWithImpl<$Res>
     Object? accentColor = null,
     Object? fontSize = null,
     Object? editorAppearance = null,
-    Object? highContrast = null,
-    Object? reducedMotion = null,
     Object? assistiveBallEnabled = null,
     Object? assistiveBallNormalizedX = null,
     Object? assistiveBallNormalizedY = null,
@@ -241,14 +223,6 @@ class __$$AppSettingsModelImplCopyWithImpl<$Res>
           ? _value.editorAppearance
           : editorAppearance // ignore: cast_nullable_to_non_nullable
               as EditorAppearance,
-      highContrast: null == highContrast
-          ? _value.highContrast
-          : highContrast // ignore: cast_nullable_to_non_nullable
-              as bool,
-      reducedMotion: null == reducedMotion
-          ? _value.reducedMotion
-          : reducedMotion // ignore: cast_nullable_to_non_nullable
-              as bool,
       assistiveBallEnabled: null == assistiveBallEnabled
           ? _value.assistiveBallEnabled
           : assistiveBallEnabled // ignore: cast_nullable_to_non_nullable
@@ -284,8 +258,6 @@ class _$AppSettingsModelImpl implements _AppSettingsModel {
       this.accentColor = AccentColor.blue,
       this.fontSize = FontSizePreference.medium,
       this.editorAppearance = EditorAppearance.comfortable,
-      this.highContrast = false,
-      this.reducedMotion = false,
       this.assistiveBallEnabled = false,
       this.assistiveBallNormalizedX = 1.0,
       this.assistiveBallNormalizedY = 1.0,
@@ -325,12 +297,6 @@ class _$AppSettingsModelImpl implements _AppSettingsModel {
   final EditorAppearance editorAppearance;
   @override
   @JsonKey()
-  final bool highContrast;
-  @override
-  @JsonKey()
-  final bool reducedMotion;
-  @override
-  @JsonKey()
   final bool assistiveBallEnabled;
   @override
   @JsonKey()
@@ -353,7 +319,7 @@ class _$AppSettingsModelImpl implements _AppSettingsModel {
 
   @override
   String toString() {
-    return 'AppSettingsModel(themeMode: $themeMode, syncFrequency: $syncFrequency, autoSync: $autoSync, cacheLimitMB: $cacheLimitMB, accentColor: $accentColor, fontSize: $fontSize, editorAppearance: $editorAppearance, highContrast: $highContrast, reducedMotion: $reducedMotion, assistiveBallEnabled: $assistiveBallEnabled, assistiveBallNormalizedX: $assistiveBallNormalizedX, assistiveBallNormalizedY: $assistiveBallNormalizedY, toolbarSymbolOrder: $toolbarSymbolOrder, lastCleanup: $lastCleanup)';
+    return 'AppSettingsModel(themeMode: $themeMode, syncFrequency: $syncFrequency, autoSync: $autoSync, cacheLimitMB: $cacheLimitMB, accentColor: $accentColor, fontSize: $fontSize, editorAppearance: $editorAppearance, assistiveBallEnabled: $assistiveBallEnabled, assistiveBallNormalizedX: $assistiveBallNormalizedX, assistiveBallNormalizedY: $assistiveBallNormalizedY, toolbarSymbolOrder: $toolbarSymbolOrder, lastCleanup: $lastCleanup)';
   }
 
   @override
@@ -375,10 +341,6 @@ class _$AppSettingsModelImpl implements _AppSettingsModel {
                 other.fontSize == fontSize) &&
             (identical(other.editorAppearance, editorAppearance) ||
                 other.editorAppearance == editorAppearance) &&
-            (identical(other.highContrast, highContrast) ||
-                other.highContrast == highContrast) &&
-            (identical(other.reducedMotion, reducedMotion) ||
-                other.reducedMotion == reducedMotion) &&
             (identical(other.assistiveBallEnabled, assistiveBallEnabled) ||
                 other.assistiveBallEnabled == assistiveBallEnabled) &&
             (identical(
@@ -404,8 +366,6 @@ class _$AppSettingsModelImpl implements _AppSettingsModel {
       accentColor,
       fontSize,
       editorAppearance,
-      highContrast,
-      reducedMotion,
       assistiveBallEnabled,
       assistiveBallNormalizedX,
       assistiveBallNormalizedY,
@@ -438,8 +398,6 @@ abstract class _AppSettingsModel implements AppSettingsModel {
       final AccentColor accentColor,
       final FontSizePreference fontSize,
       final EditorAppearance editorAppearance,
-      final bool highContrast,
-      final bool reducedMotion,
       final bool assistiveBallEnabled,
       final double assistiveBallNormalizedX,
       final double assistiveBallNormalizedY,
@@ -463,10 +421,6 @@ abstract class _AppSettingsModel implements AppSettingsModel {
   FontSizePreference get fontSize;
   @override
   EditorAppearance get editorAppearance;
-  @override
-  bool get highContrast;
-  @override
-  bool get reducedMotion;
   @override
   bool get assistiveBallEnabled;
   @override

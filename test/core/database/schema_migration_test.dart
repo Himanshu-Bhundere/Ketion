@@ -96,9 +96,17 @@ void main() {
     ); // we didn't insert any, but we can verify columns don't crash
     await driftDb
         .customSelect(
-          'SELECT accent_color, font_size, editor_appearance, high_contrast, reduced_motion, toolbar_symbol_order FROM app_settings_table',
+          'SELECT accent_color, font_size, editor_appearance, toolbar_symbol_order FROM app_settings_table',
         )
         .get();
+
+    final settingsColumns = await driftDb
+        .customSelect('PRAGMA table_info(app_settings_table)')
+        .get();
+    final settingsColumnNames =
+        settingsColumns.map((row) => row.read<String>('name')).toSet();
+    expect(settingsColumnNames, isNot(contains('high_contrast')));
+    expect(settingsColumnNames, isNot(contains('reduced_motion')));
 
     await driftDb.close();
   });

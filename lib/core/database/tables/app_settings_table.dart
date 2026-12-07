@@ -14,9 +14,6 @@ class AppSettingsTable extends Table {
   TextColumn get fontSize => text().withDefault(const Constant('medium'))();
   TextColumn get editorAppearance =>
       text().withDefault(const Constant('comfortable'))();
-  BoolColumn get highContrast => boolean().withDefault(const Constant(false))();
-  BoolColumn get reducedMotion =>
-      boolean().withDefault(const Constant(false))();
   BoolColumn get assistiveBallEnabled =>
       boolean().withDefault(const Constant(false))();
   RealColumn get assistiveBallNormalizedX =>

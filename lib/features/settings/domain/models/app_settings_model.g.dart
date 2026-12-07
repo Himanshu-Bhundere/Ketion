@@ -22,8 +22,6 @@ _$AppSettingsModelImpl _$$AppSettingsModelImplFromJson(
       editorAppearance: $enumDecodeNullable(
               _$EditorAppearanceEnumMap, json['editorAppearance']) ??
           EditorAppearance.comfortable,
-      highContrast: json['highContrast'] as bool? ?? false,
-      reducedMotion: json['reducedMotion'] as bool? ?? false,
       assistiveBallEnabled: json['assistiveBallEnabled'] as bool? ?? false,
       assistiveBallNormalizedX:
           (json['assistiveBallNormalizedX'] as num?)?.toDouble() ?? 1.0,
@@ -48,8 +46,6 @@ Map<String, dynamic> _$$AppSettingsModelImplToJson(
       'accentColor': _$AccentColorEnumMap[instance.accentColor]!,
       'fontSize': _$FontSizePreferenceEnumMap[instance.fontSize]!,
       'editorAppearance': _$EditorAppearanceEnumMap[instance.editorAppearance]!,
-      'highContrast': instance.highContrast,
-      'reducedMotion': instance.reducedMotion,
       'assistiveBallEnabled': instance.assistiveBallEnabled,
       'assistiveBallNormalizedX': instance.assistiveBallNormalizedX,
       'assistiveBallNormalizedY': instance.assistiveBallNormalizedY,

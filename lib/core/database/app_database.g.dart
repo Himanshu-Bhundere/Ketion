@@ -5408,26 +5408,6 @@ class $AppSettingsTableTable extends AppSettingsTable
       type: DriftSqlType.string,
       requiredDuringInsert: false,
       defaultValue: const Constant('comfortable'));
-  static const VerificationMeta _highContrastMeta =
-      const VerificationMeta('highContrast');
-  @override
-  late final GeneratedColumn<bool> highContrast = GeneratedColumn<bool>(
-      'high_contrast', aliasedName, false,
-      type: DriftSqlType.bool,
-      requiredDuringInsert: false,
-      defaultConstraints: GeneratedColumn.constraintIsAlways(
-          'CHECK ("high_contrast" IN (0, 1))'),
-      defaultValue: const Constant(false));
-  static const VerificationMeta _reducedMotionMeta =
-      const VerificationMeta('reducedMotion');
-  @override
-  late final GeneratedColumn<bool> reducedMotion = GeneratedColumn<bool>(
-      'reduced_motion', aliasedName, false,
-      type: DriftSqlType.bool,
-      requiredDuringInsert: false,
-      defaultConstraints: GeneratedColumn.constraintIsAlways(
-          'CHECK ("reduced_motion" IN (0, 1))'),
-      defaultValue: const Constant(false));
   static const VerificationMeta _assistiveBallEnabledMeta =
       const VerificationMeta('assistiveBallEnabled');
   @override
@@ -5492,8 +5472,6 @@ class $AppSettingsTableTable extends AppSettingsTable
         accentColor,
         fontSize,
         editorAppearance,
-        highContrast,
-        reducedMotion,
         assistiveBallEnabled,
         assistiveBallNormalizedX,
         assistiveBallNormalizedY,
@@ -5558,18 +5536,6 @@ class $AppSettingsTableTable extends AppSettingsTable
           _editorAppearanceMeta,
           editorAppearance.isAcceptableOrUnknown(
               data['editor_appearance']!, _editorAppearanceMeta));
-    }
-    if (data.containsKey('high_contrast')) {
-      context.handle(
-          _highContrastMeta,
-          highContrast.isAcceptableOrUnknown(
-              data['high_contrast']!, _highContrastMeta));
-    }
-    if (data.containsKey('reduced_motion')) {
-      context.handle(
-          _reducedMotionMeta,
-          reducedMotion.isAcceptableOrUnknown(
-              data['reduced_motion']!, _reducedMotionMeta));
     }
     if (data.containsKey('assistive_ball_enabled')) {
       context.handle(
@@ -5643,10 +5609,6 @@ class $AppSettingsTableTable extends AppSettingsTable
           .read(DriftSqlType.string, data['${effectivePrefix}font_size'])!,
       editorAppearance: attachedDatabase.typeMapping.read(
           DriftSqlType.string, data['${effectivePrefix}editor_appearance'])!,
-      highContrast: attachedDatabase.typeMapping
-          .read(DriftSqlType.bool, data['${effectivePrefix}high_contrast'])!,
-      reducedMotion: attachedDatabase.typeMapping
-          .read(DriftSqlType.bool, data['${effectivePrefix}reduced_motion'])!,
       assistiveBallEnabled: attachedDatabase.typeMapping.read(
           DriftSqlType.bool, data['${effectivePrefix}assistive_ball_enabled'])!,
       assistiveBallNormalizedX: attachedDatabase.typeMapping.read(
@@ -5683,8 +5645,6 @@ class AppSettingEntity extends DataClass
   final String accentColor;
   final String fontSize;
   final String editorAppearance;
-  final bool highContrast;
-  final bool reducedMotion;
   final bool assistiveBallEnabled;
   final double assistiveBallNormalizedX;
   final double assistiveBallNormalizedY;
@@ -5702,8 +5662,6 @@ class AppSettingEntity extends DataClass
       required this.accentColor,
       required this.fontSize,
       required this.editorAppearance,
-      required this.highContrast,
-      required this.reducedMotion,
       required this.assistiveBallEnabled,
       required this.assistiveBallNormalizedX,
       required this.assistiveBallNormalizedY,
@@ -5723,8 +5681,6 @@ class AppSettingEntity extends DataClass
     map['accent_color'] = Variable<String>(accentColor);
     map['font_size'] = Variable<String>(fontSize);
     map['editor_appearance'] = Variable<String>(editorAppearance);
-    map['high_contrast'] = Variable<bool>(highContrast);
-    map['reduced_motion'] = Variable<bool>(reducedMotion);
     map['assistive_ball_enabled'] = Variable<bool>(assistiveBallEnabled);
     map['assistive_ball_normalized_x'] =
         Variable<double>(assistiveBallNormalizedX);
@@ -5750,8 +5706,6 @@ class AppSettingEntity extends DataClass
       accentColor: Value(accentColor),
       fontSize: Value(fontSize),
       editorAppearance: Value(editorAppearance),
-      highContrast: Value(highContrast),
-      reducedMotion: Value(reducedMotion),
       assistiveBallEnabled: Value(assistiveBallEnabled),
       assistiveBallNormalizedX: Value(assistiveBallNormalizedX),
       assistiveBallNormalizedY: Value(assistiveBallNormalizedY),
@@ -5778,8 +5732,6 @@ class AppSettingEntity extends DataClass
       accentColor: serializer.fromJson<String>(json['accentColor']),
       fontSize: serializer.fromJson<String>(json['fontSize']),
       editorAppearance: serializer.fromJson<String>(json['editorAppearance']),
-      highContrast: serializer.fromJson<bool>(json['highContrast']),
-      reducedMotion: serializer.fromJson<bool>(json['reducedMotion']),
       assistiveBallEnabled:
           serializer.fromJson<bool>(json['assistiveBallEnabled']),
       assistiveBallNormalizedX:
@@ -5806,8 +5758,6 @@ class AppSettingEntity extends DataClass
       'accentColor': serializer.toJson<String>(accentColor),
       'fontSize': serializer.toJson<String>(fontSize),
       'editorAppearance': serializer.toJson<String>(editorAppearance),
-      'highContrast': serializer.toJson<bool>(highContrast),
-      'reducedMotion': serializer.toJson<bool>(reducedMotion),
       'assistiveBallEnabled': serializer.toJson<bool>(assistiveBallEnabled),
       'assistiveBallNormalizedX':
           serializer.toJson<double>(assistiveBallNormalizedX),
@@ -5830,8 +5780,6 @@ class AppSettingEntity extends DataClass
           String? accentColor,
           String? fontSize,
           String? editorAppearance,
-          bool? highContrast,
-          bool? reducedMotion,
           bool? assistiveBallEnabled,
           double? assistiveBallNormalizedX,
           double? assistiveBallNormalizedY,
@@ -5850,8 +5798,6 @@ class AppSettingEntity extends DataClass
         accentColor: accentColor ?? this.accentColor,
         fontSize: fontSize ?? this.fontSize,
         editorAppearance: editorAppearance ?? this.editorAppearance,
-        highContrast: highContrast ?? this.highContrast,
-        reducedMotion: reducedMotion ?? this.reducedMotion,
         assistiveBallEnabled: assistiveBallEnabled ?? this.assistiveBallEnabled,
         assistiveBallNormalizedX:
             assistiveBallNormalizedX ?? this.assistiveBallNormalizedX,
@@ -5882,12 +5828,6 @@ class AppSettingEntity extends DataClass
       editorAppearance: data.editorAppearance.present
           ? data.editorAppearance.value
           : this.editorAppearance,
-      highContrast: data.highContrast.present
-          ? data.highContrast.value
-          : this.highContrast,
-      reducedMotion: data.reducedMotion.present
-          ? data.reducedMotion.value
-          : this.reducedMotion,
       assistiveBallEnabled: data.assistiveBallEnabled.present
           ? data.assistiveBallEnabled.value
           : this.assistiveBallEnabled,
@@ -5919,8 +5859,6 @@ class AppSettingEntity extends DataClass
           ..write('accentColor: $accentColor, ')
           ..write('fontSize: $fontSize, ')
           ..write('editorAppearance: $editorAppearance, ')
-          ..write('highContrast: $highContrast, ')
-          ..write('reducedMotion: $reducedMotion, ')
           ..write('assistiveBallEnabled: $assistiveBallEnabled, ')
           ..write('assistiveBallNormalizedX: $assistiveBallNormalizedX, ')
           ..write('assistiveBallNormalizedY: $assistiveBallNormalizedY, ')
@@ -5943,8 +5881,6 @@ class AppSettingEntity extends DataClass
       accentColor,
       fontSize,
       editorAppearance,
-      highContrast,
-      reducedMotion,
       assistiveBallEnabled,
       assistiveBallNormalizedX,
       assistiveBallNormalizedY,
@@ -5965,8 +5901,6 @@ class AppSettingEntity extends DataClass
           other.accentColor == this.accentColor &&
           other.fontSize == this.fontSize &&
           other.editorAppearance == this.editorAppearance &&
-          other.highContrast == this.highContrast &&
-          other.reducedMotion == this.reducedMotion &&
           other.assistiveBallEnabled == this.assistiveBallEnabled &&
           other.assistiveBallNormalizedX == this.assistiveBallNormalizedX &&
           other.assistiveBallNormalizedY == this.assistiveBallNormalizedY &&
@@ -5986,8 +5920,6 @@ class AppSettingsTableCompanion extends UpdateCompanion<AppSettingEntity> {
   final Value<String> accentColor;
   final Value<String> fontSize;
   final Value<String> editorAppearance;
-  final Value<bool> highContrast;
-  final Value<bool> reducedMotion;
   final Value<bool> assistiveBallEnabled;
   final Value<double> assistiveBallNormalizedX;
   final Value<double> assistiveBallNormalizedY;
@@ -6006,8 +5938,6 @@ class AppSettingsTableCompanion extends UpdateCompanion<AppSettingEntity> {
     this.accentColor = const Value.absent(),
     this.fontSize = const Value.absent(),
     this.editorAppearance = const Value.absent(),
-    this.highContrast = const Value.absent(),
-    this.reducedMotion = const Value.absent(),
     this.assistiveBallEnabled = const Value.absent(),
     this.assistiveBallNormalizedX = const Value.absent(),
     this.assistiveBallNormalizedY = const Value.absent(),
@@ -6027,8 +5957,6 @@ class AppSettingsTableCompanion extends UpdateCompanion<AppSettingEntity> {
     this.accentColor = const Value.absent(),
     this.fontSize = const Value.absent(),
     this.editorAppearance = const Value.absent(),
-    this.highContrast = const Value.absent(),
-    this.reducedMotion = const Value.absent(),
     this.assistiveBallEnabled = const Value.absent(),
     this.assistiveBallNormalizedX = const Value.absent(),
     this.assistiveBallNormalizedY = const Value.absent(),
@@ -6050,8 +5978,6 @@ class AppSettingsTableCompanion extends UpdateCompanion<AppSettingEntity> {
     Expression<String>? accentColor,
     Expression<String>? fontSize,
     Expression<String>? editorAppearance,
-    Expression<bool>? highContrast,
-    Expression<bool>? reducedMotion,
     Expression<bool>? assistiveBallEnabled,
     Expression<double>? assistiveBallNormalizedX,
     Expression<double>? assistiveBallNormalizedY,
@@ -6072,8 +5998,6 @@ class AppSettingsTableCompanion extends UpdateCompanion<AppSettingEntity> {
       if (accentColor != null) 'accent_color': accentColor,
       if (fontSize != null) 'font_size': fontSize,
       if (editorAppearance != null) 'editor_appearance': editorAppearance,
-      if (highContrast != null) 'high_contrast': highContrast,
-      if (reducedMotion != null) 'reduced_motion': reducedMotion,
       if (assistiveBallEnabled != null)
         'assistive_ball_enabled': assistiveBallEnabled,
       if (assistiveBallNormalizedX != null)
@@ -6099,8 +6023,6 @@ class AppSettingsTableCompanion extends UpdateCompanion<AppSettingEntity> {
       Value<String>? accentColor,
       Value<String>? fontSize,
       Value<String>? editorAppearance,
-      Value<bool>? highContrast,
-      Value<bool>? reducedMotion,
       Value<bool>? assistiveBallEnabled,
       Value<double>? assistiveBallNormalizedX,
       Value<double>? assistiveBallNormalizedY,
@@ -6120,8 +6042,6 @@ class AppSettingsTableCompanion extends UpdateCompanion<AppSettingEntity> {
       accentColor: accentColor ?? this.accentColor,
       fontSize: fontSize ?? this.fontSize,
       editorAppearance: editorAppearance ?? this.editorAppearance,
-      highContrast: highContrast ?? this.highContrast,
-      reducedMotion: reducedMotion ?? this.reducedMotion,
       assistiveBallEnabled: assistiveBallEnabled ?? this.assistiveBallEnabled,
       assistiveBallNormalizedX:
           assistiveBallNormalizedX ?? this.assistiveBallNormalizedX,
@@ -6166,12 +6086,6 @@ class AppSettingsTableCompanion extends UpdateCompanion<AppSettingEntity> {
     if (editorAppearance.present) {
       map['editor_appearance'] = Variable<String>(editorAppearance.value);
     }
-    if (highContrast.present) {
-      map['high_contrast'] = Variable<bool>(highContrast.value);
-    }
-    if (reducedMotion.present) {
-      map['reduced_motion'] = Variable<bool>(reducedMotion.value);
-    }
     if (assistiveBallEnabled.present) {
       map['assistive_ball_enabled'] =
           Variable<bool>(assistiveBallEnabled.value);
@@ -6214,8 +6128,6 @@ class AppSettingsTableCompanion extends UpdateCompanion<AppSettingEntity> {
           ..write('accentColor: $accentColor, ')
           ..write('fontSize: $fontSize, ')
           ..write('editorAppearance: $editorAppearance, ')
-          ..write('highContrast: $highContrast, ')
-          ..write('reducedMotion: $reducedMotion, ')
           ..write('assistiveBallEnabled: $assistiveBallEnabled, ')
           ..write('assistiveBallNormalizedX: $assistiveBallNormalizedX, ')
           ..write('assistiveBallNormalizedY: $assistiveBallNormalizedY, ')
@@ -10685,8 +10597,6 @@ typedef $$AppSettingsTableTableCreateCompanionBuilder
   Value<String> accentColor,
   Value<String> fontSize,
   Value<String> editorAppearance,
-  Value<bool> highContrast,
-  Value<bool> reducedMotion,
   Value<bool> assistiveBallEnabled,
   Value<double> assistiveBallNormalizedX,
   Value<double> assistiveBallNormalizedY,
@@ -10707,8 +10617,6 @@ typedef $$AppSettingsTableTableUpdateCompanionBuilder
   Value<String> accentColor,
   Value<String> fontSize,
   Value<String> editorAppearance,
-  Value<bool> highContrast,
-  Value<bool> reducedMotion,
   Value<bool> assistiveBallEnabled,
   Value<double> assistiveBallNormalizedX,
   Value<double> assistiveBallNormalizedY,
@@ -10756,12 +10664,6 @@ class $$AppSettingsTableTableFilterComposer
   ColumnFilters<String> get editorAppearance => $composableBuilder(
       column: $table.editorAppearance,
       builder: (column) => ColumnFilters(column));
-
-  ColumnFilters<bool> get highContrast => $composableBuilder(
-      column: $table.highContrast, builder: (column) => ColumnFilters(column));
-
-  ColumnFilters<bool> get reducedMotion => $composableBuilder(
-      column: $table.reducedMotion, builder: (column) => ColumnFilters(column));
 
   ColumnFilters<bool> get assistiveBallEnabled => $composableBuilder(
       column: $table.assistiveBallEnabled,
@@ -10829,14 +10731,6 @@ class $$AppSettingsTableTableOrderingComposer
       column: $table.editorAppearance,
       builder: (column) => ColumnOrderings(column));
 
-  ColumnOrderings<bool> get highContrast => $composableBuilder(
-      column: $table.highContrast,
-      builder: (column) => ColumnOrderings(column));
-
-  ColumnOrderings<bool> get reducedMotion => $composableBuilder(
-      column: $table.reducedMotion,
-      builder: (column) => ColumnOrderings(column));
-
   ColumnOrderings<bool> get assistiveBallEnabled => $composableBuilder(
       column: $table.assistiveBallEnabled,
       builder: (column) => ColumnOrderings(column));
@@ -10899,12 +10793,6 @@ class $$AppSettingsTableTableAnnotationComposer
   GeneratedColumn<String> get editorAppearance => $composableBuilder(
       column: $table.editorAppearance, builder: (column) => column);
 
-  GeneratedColumn<bool> get highContrast => $composableBuilder(
-      column: $table.highContrast, builder: (column) => column);
-
-  GeneratedColumn<bool> get reducedMotion => $composableBuilder(
-      column: $table.reducedMotion, builder: (column) => column);
-
   GeneratedColumn<bool> get assistiveBallEnabled => $composableBuilder(
       column: $table.assistiveBallEnabled, builder: (column) => column);
 
@@ -10963,8 +10851,6 @@ class $$AppSettingsTableTableTableManager extends RootTableManager<
             Value<String> accentColor = const Value.absent(),
             Value<String> fontSize = const Value.absent(),
             Value<String> editorAppearance = const Value.absent(),
-            Value<bool> highContrast = const Value.absent(),
-            Value<bool> reducedMotion = const Value.absent(),
             Value<bool> assistiveBallEnabled = const Value.absent(),
             Value<double> assistiveBallNormalizedX = const Value.absent(),
             Value<double> assistiveBallNormalizedY = const Value.absent(),
@@ -10984,8 +10870,6 @@ class $$AppSettingsTableTableTableManager extends RootTableManager<
             accentColor: accentColor,
             fontSize: fontSize,
             editorAppearance: editorAppearance,
-            highContrast: highContrast,
-            reducedMotion: reducedMotion,
             assistiveBallEnabled: assistiveBallEnabled,
             assistiveBallNormalizedX: assistiveBallNormalizedX,
             assistiveBallNormalizedY: assistiveBallNormalizedY,
@@ -11005,8 +10889,6 @@ class $$AppSettingsTableTableTableManager extends RootTableManager<
             Value<String> accentColor = const Value.absent(),
             Value<String> fontSize = const Value.absent(),
             Value<String> editorAppearance = const Value.absent(),
-            Value<bool> highContrast = const Value.absent(),
-            Value<bool> reducedMotion = const Value.absent(),
             Value<bool> assistiveBallEnabled = const Value.absent(),
             Value<double> assistiveBallNormalizedX = const Value.absent(),
             Value<double> assistiveBallNormalizedY = const Value.absent(),
@@ -11026,8 +10908,6 @@ class $$AppSettingsTableTableTableManager extends RootTableManager<
             accentColor: accentColor,
             fontSize: fontSize,
             editorAppearance: editorAppearance,
-            highContrast: highContrast,
-            reducedMotion: reducedMotion,
             assistiveBallEnabled: assistiveBallEnabled,
             assistiveBallNormalizedX: assistiveBallNormalizedX,
             assistiveBallNormalizedY: assistiveBallNormalizedY,

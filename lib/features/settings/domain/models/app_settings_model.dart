@@ -19,8 +19,6 @@ class AppSettingsModel with _$AppSettingsModel {
     @Default(AccentColor.blue) AccentColor accentColor,
     @Default(FontSizePreference.medium) FontSizePreference fontSize,
     @Default(EditorAppearance.comfortable) EditorAppearance editorAppearance,
-    @Default(false) bool highContrast,
-    @Default(false) bool reducedMotion,
     @Default(false) bool assistiveBallEnabled,
     @Default(1.0) double assistiveBallNormalizedX,
     @Default(1.0) double assistiveBallNormalizedY,

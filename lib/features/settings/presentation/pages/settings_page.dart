@@ -137,38 +137,6 @@ class SettingsPage extends ConsumerWidget {
                   const Padding(
                     padding: EdgeInsets.all(16.0),
                     child: Text(
-                      'Accessibility',
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.grey,
-                      ),
-                    ),
-                  ),
-                  SwitchListTile(
-                    secondary: const Icon(Icons.contrast),
-                    title: const Text('High Contrast'),
-                    value: settings.highContrast,
-                    onChanged: (bool value) {
-                      ref
-                          .read(appSettingsProvider.notifier)
-                          .updateHighContrast(value);
-                    },
-                  ),
-                  SwitchListTile(
-                    secondary: const Icon(Icons.animation),
-                    title: const Text('Reduced Motion'),
-                    value: settings.reducedMotion,
-                    onChanged: (bool value) {
-                      ref
-                          .read(appSettingsProvider.notifier)
-                          .updateReducedMotion(value);
-                    },
-                  ),
-                  const Divider(),
-                  const Padding(
-                    padding: EdgeInsets.all(16.0),
-                    child: Text(
                       'Assistive Ball',
                       style: TextStyle(
                         fontSize: 14,

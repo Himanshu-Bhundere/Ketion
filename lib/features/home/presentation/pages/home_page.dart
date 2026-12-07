@@ -18,18 +18,97 @@ import 'package:ketion/features/reminders/domain/models/reminder_kind.dart'
 import 'package:ketion/features/reminders/domain/usecases/resolve_reminder_usecase.dart'
     as ketion_resolve;
 
-class HomePage extends ConsumerWidget {
-  const HomePage({super.key});
+class HomePage extends ConsumerStatefulWidget {
+  final DateTime Function()? nowProvider;
+
+  const HomePage({
+    super.key,
+    this.nowProvider,
+  });
+
+  /// Returns a greeting matching the local hour of [dateTime]:
+  /// - 05:00–11:59 -> 'Good morning'
+  /// - 12:00–16:59 -> 'Good afternoon'
+  /// - 17:00–20:59 -> 'Good evening'
+  /// - 21:00–04:59 -> 'Good night'
+  static String greetingForTime(DateTime dateTime) {
+    final hour = dateTime.toLocal().hour;
+    if (hour >= 5 && hour < 12) {
+      return 'Good morning';
+    } else if (hour >= 12 && hour < 17) {
+      return 'Good afternoon';
+    } else if (hour >= 17 && hour < 21) {
+      return 'Good evening';
+    } else {
+      return 'Good night';
+    }
+  }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<HomePage> createState() => _HomePageState();
+}
+
+class _HomePageState extends ConsumerState<HomePage>
+    with WidgetsBindingObserver {
+  Timer? _greetingTimer;
+  late String _greeting;
+
+  DateTime _currentTime() => (widget.nowProvider ?? DateTime.now)();
+
+  @override
+  void initState() {
+    super.initState();
+    _greeting = HomePage.greetingForTime(_currentTime());
+    WidgetsBinding.instance.addObserver(this);
+    _greetingTimer = Timer.periodic(
+      const Duration(minutes: 1),
+      (_) => _refreshGreeting(),
+    );
+  }
+
+  @override
+  void didUpdateWidget(covariant HomePage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.nowProvider != widget.nowProvider) {
+      _refreshGreeting();
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _refreshGreeting();
+    }
+  }
+
+  void _refreshGreeting() {
+    final nextGreeting = HomePage.greetingForTime(_currentTime());
+    if (nextGreeting != _greeting && mounted) {
+      setState(() {
+        _greeting = nextGreeting;
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _greetingTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final greeting = HomePage.greetingForTime(_currentTime());
+    _greeting = greeting;
+
     return Scaffold(
       body: SafeArea(
         child: CustomScrollView(
           slivers: [
-            const SliverAppBar(
+            SliverAppBar(
               floating: true,
-              title: Text('Good morning'),
+              title: Text(greeting),
               centerTitle: false,
             ),
             SliverPadding(
@@ -39,9 +118,9 @@ class HomePage extends ConsumerWidget {
               ),
               sliver: SliverList(
                 delegate: SliverChildListDelegate([
-                  _buildRemindersSection(context, ref),
+                  _buildRemindersSection(context),
                   const SizedBox(height: AppSpacing.xxl),
-                  _buildRecentlyViewedSection(context, ref),
+                  _buildRecentlyViewedSection(context),
                   // Additional sections like Pinned can go here
                 ]),
               ),
@@ -70,7 +149,7 @@ class HomePage extends ConsumerWidget {
     );
   }
 
-  Widget _buildRemindersSection(BuildContext context, WidgetRef ref) {
+  Widget _buildRemindersSection(BuildContext context) {
     final remindersAsync = ref.watch(todayRemindersProvider);
 
     return Column(
@@ -167,7 +246,7 @@ class HomePage extends ConsumerWidget {
     );
   }
 
-  Widget _buildRecentlyViewedSection(BuildContext context, WidgetRef ref) {
+  Widget _buildRecentlyViewedSection(BuildContext context) {
     final recentPagesAsync = ref.watch(recentPagesProvider);
 
     return Column(
@@ -200,7 +279,7 @@ class HomePage extends ConsumerWidget {
                 separatorBuilder: (context, index) =>
                     const SizedBox(width: AppSpacing.lg),
                 itemBuilder: (context, index) {
-                  return _buildRecentCard(context, ref, pages[index]);
+                  return _buildRecentCard(context, pages[index]);
                 },
               );
             },
@@ -240,7 +319,6 @@ class HomePage extends ConsumerWidget {
 
   Widget _buildRecentCard(
     BuildContext context,
-    WidgetRef ref,
     entity.Page page,
   ) {
     final hasCover = page.coverImage != null && page.coverImage!.isNotEmpty;

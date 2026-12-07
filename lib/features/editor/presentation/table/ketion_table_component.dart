@@ -529,6 +529,13 @@ class _KetionTableComponentState extends State<KetionTableComponent> {
             children: [
               for (int r = 0; r < rows.length; r++)
                 TableRow(
+                  decoration: r == 0
+                      ? BoxDecoration(
+                          color: isDark
+                              ? Colors.white.withValues(alpha: 0.06)
+                              : Colors.grey.shade100,
+                        )
+                      : null,
                   children: [
                     for (int c = 0; c < columnCount; c++)
                       Builder(
@@ -540,6 +547,13 @@ class _KetionTableComponentState extends State<KetionTableComponent> {
                               cell?.spans.map((s) => s.text).join('') ?? '';
                           final cellId =
                               cell?.id ?? 'temp_cell_${rows[r].id}_$c';
+                          final isHeaderRow = r == 0;
+                          final cellTextStyle = TextStyle(
+                            fontSize: 14,
+                            fontWeight: isHeaderRow
+                                ? FontWeight.bold
+                                : FontWeight.normal,
+                          );
 
                           return TableCell(
                             child: Padding(
@@ -559,7 +573,7 @@ class _KetionTableComponentState extends State<KetionTableComponent> {
                                           vertical: 12.0,
                                         ),
                                       ),
-                                      style: const TextStyle(fontSize: 14),
+                                      style: cellTextStyle,
                                       onChanged: (value) {
                                         _localCellState[cellId] = value;
                                         _debounceTimer?.cancel();
@@ -576,7 +590,7 @@ class _KetionTableComponentState extends State<KetionTableComponent> {
                                       ),
                                       child: Text(
                                         text,
-                                        style: const TextStyle(fontSize: 14),
+                                        style: cellTextStyle,
                                       ),
                                     ),
                             ),

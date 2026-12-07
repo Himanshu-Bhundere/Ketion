@@ -487,4 +487,31 @@ void main() {
     await gesture.up();
     await tester.pumpAndSettle();
   });
+
+  testWidgets('First row cells render with bold heading font weight',
+      (tester) async {
+    await tester.pumpWidget(
+      buildTestApp(blocks: createInitialTableBlock(), testPage: testPage),
+    );
+    await pumpUntilInitialized(tester);
+    await tester.pumpAndSettle();
+
+    final textFieldsFinder = find.descendant(
+      of: find.byType(KetionTableComponent),
+      matching: find.byType(TextField),
+    );
+    expect(textFieldsFinder, findsNWidgets(4));
+
+    // Row 0 cells (indices 0, 1) must be bold headings
+    final headerCell0 = tester.widget<TextField>(textFieldsFinder.at(0));
+    final headerCell1 = tester.widget<TextField>(textFieldsFinder.at(1));
+    expect(headerCell0.style?.fontWeight, equals(FontWeight.bold));
+    expect(headerCell1.style?.fontWeight, equals(FontWeight.bold));
+
+    // Row 1 cells (indices 2, 3) must remain normal weight
+    final bodyCell0 = tester.widget<TextField>(textFieldsFinder.at(2));
+    final bodyCell1 = tester.widget<TextField>(textFieldsFinder.at(3));
+    expect(bodyCell0.style?.fontWeight, equals(FontWeight.normal));
+    expect(bodyCell1.style?.fontWeight, equals(FontWeight.normal));
+  });
 }

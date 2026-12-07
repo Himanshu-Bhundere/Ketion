@@ -8,6 +8,9 @@ class ExportDocument with _$ExportDocument {
   const factory ExportDocument({
     required String title,
     required List<DocumentNode> nodes,
+    String? icon,
+    Uint8List? iconImageBytes,
+    Uint8List? coverImageBytes,
     DateTime? createdAt,
     DateTime? updatedAt,
   }) = _ExportDocument;

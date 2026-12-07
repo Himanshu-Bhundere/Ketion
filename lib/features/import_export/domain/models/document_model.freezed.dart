@@ -18,6 +18,9 @@ final _privateConstructorUsedError = UnsupportedError(
 mixin _$ExportDocument {
   String get title => throw _privateConstructorUsedError;
   List<DocumentNode> get nodes => throw _privateConstructorUsedError;
+  String? get icon => throw _privateConstructorUsedError;
+  Uint8List? get iconImageBytes => throw _privateConstructorUsedError;
+  Uint8List? get coverImageBytes => throw _privateConstructorUsedError;
   DateTime? get createdAt => throw _privateConstructorUsedError;
   DateTime? get updatedAt => throw _privateConstructorUsedError;
 
@@ -37,6 +40,9 @@ abstract class $ExportDocumentCopyWith<$Res> {
   $Res call(
       {String title,
       List<DocumentNode> nodes,
+      String? icon,
+      Uint8List? iconImageBytes,
+      Uint8List? coverImageBytes,
       DateTime? createdAt,
       DateTime? updatedAt});
 }
@@ -58,6 +64,9 @@ class _$ExportDocumentCopyWithImpl<$Res, $Val extends ExportDocument>
   $Res call({
     Object? title = null,
     Object? nodes = null,
+    Object? icon = freezed,
+    Object? iconImageBytes = freezed,
+    Object? coverImageBytes = freezed,
     Object? createdAt = freezed,
     Object? updatedAt = freezed,
   }) {
@@ -70,6 +79,18 @@ class _$ExportDocumentCopyWithImpl<$Res, $Val extends ExportDocument>
           ? _value.nodes
           : nodes // ignore: cast_nullable_to_non_nullable
               as List<DocumentNode>,
+      icon: freezed == icon
+          ? _value.icon
+          : icon // ignore: cast_nullable_to_non_nullable
+              as String?,
+      iconImageBytes: freezed == iconImageBytes
+          ? _value.iconImageBytes
+          : iconImageBytes // ignore: cast_nullable_to_non_nullable
+              as Uint8List?,
+      coverImageBytes: freezed == coverImageBytes
+          ? _value.coverImageBytes
+          : coverImageBytes // ignore: cast_nullable_to_non_nullable
+              as Uint8List?,
       createdAt: freezed == createdAt
           ? _value.createdAt
           : createdAt // ignore: cast_nullable_to_non_nullable
@@ -93,6 +114,9 @@ abstract class _$$ExportDocumentImplCopyWith<$Res>
   $Res call(
       {String title,
       List<DocumentNode> nodes,
+      String? icon,
+      Uint8List? iconImageBytes,
+      Uint8List? coverImageBytes,
       DateTime? createdAt,
       DateTime? updatedAt});
 }
@@ -112,6 +136,9 @@ class __$$ExportDocumentImplCopyWithImpl<$Res>
   $Res call({
     Object? title = null,
     Object? nodes = null,
+    Object? icon = freezed,
+    Object? iconImageBytes = freezed,
+    Object? coverImageBytes = freezed,
     Object? createdAt = freezed,
     Object? updatedAt = freezed,
   }) {
@@ -124,6 +151,18 @@ class __$$ExportDocumentImplCopyWithImpl<$Res>
           ? _value._nodes
           : nodes // ignore: cast_nullable_to_non_nullable
               as List<DocumentNode>,
+      icon: freezed == icon
+          ? _value.icon
+          : icon // ignore: cast_nullable_to_non_nullable
+              as String?,
+      iconImageBytes: freezed == iconImageBytes
+          ? _value.iconImageBytes
+          : iconImageBytes // ignore: cast_nullable_to_non_nullable
+              as Uint8List?,
+      coverImageBytes: freezed == coverImageBytes
+          ? _value.coverImageBytes
+          : coverImageBytes // ignore: cast_nullable_to_non_nullable
+              as Uint8List?,
       createdAt: freezed == createdAt
           ? _value.createdAt
           : createdAt // ignore: cast_nullable_to_non_nullable
@@ -142,6 +181,9 @@ class _$ExportDocumentImpl implements _ExportDocument {
   const _$ExportDocumentImpl(
       {required this.title,
       required final List<DocumentNode> nodes,
+      this.icon,
+      this.iconImageBytes,
+      this.coverImageBytes,
       this.createdAt,
       this.updatedAt})
       : _nodes = nodes;
@@ -157,13 +199,19 @@ class _$ExportDocumentImpl implements _ExportDocument {
   }
 
   @override
+  final String? icon;
+  @override
+  final Uint8List? iconImageBytes;
+  @override
+  final Uint8List? coverImageBytes;
+  @override
   final DateTime? createdAt;
   @override
   final DateTime? updatedAt;
 
   @override
   String toString() {
-    return 'ExportDocument(title: $title, nodes: $nodes, createdAt: $createdAt, updatedAt: $updatedAt)';
+    return 'ExportDocument(title: $title, nodes: $nodes, icon: $icon, iconImageBytes: $iconImageBytes, coverImageBytes: $coverImageBytes, createdAt: $createdAt, updatedAt: $updatedAt)';
   }
 
   @override
@@ -173,6 +221,11 @@ class _$ExportDocumentImpl implements _ExportDocument {
             other is _$ExportDocumentImpl &&
             (identical(other.title, title) || other.title == title) &&
             const DeepCollectionEquality().equals(other._nodes, _nodes) &&
+            (identical(other.icon, icon) || other.icon == icon) &&
+            const DeepCollectionEquality()
+                .equals(other.iconImageBytes, iconImageBytes) &&
+            const DeepCollectionEquality()
+                .equals(other.coverImageBytes, coverImageBytes) &&
             (identical(other.createdAt, createdAt) ||
                 other.createdAt == createdAt) &&
             (identical(other.updatedAt, updatedAt) ||
@@ -180,8 +233,15 @@ class _$ExportDocumentImpl implements _ExportDocument {
   }
 
   @override
-  int get hashCode => Object.hash(runtimeType, title,
-      const DeepCollectionEquality().hash(_nodes), createdAt, updatedAt);
+  int get hashCode => Object.hash(
+      runtimeType,
+      title,
+      const DeepCollectionEquality().hash(_nodes),
+      icon,
+      const DeepCollectionEquality().hash(iconImageBytes),
+      const DeepCollectionEquality().hash(coverImageBytes),
+      createdAt,
+      updatedAt);
 
   /// Create a copy of ExportDocument
   /// with the given fields replaced by the non-null parameter values.
@@ -197,6 +257,9 @@ abstract class _ExportDocument implements ExportDocument {
   const factory _ExportDocument(
       {required final String title,
       required final List<DocumentNode> nodes,
+      final String? icon,
+      final Uint8List? iconImageBytes,
+      final Uint8List? coverImageBytes,
       final DateTime? createdAt,
       final DateTime? updatedAt}) = _$ExportDocumentImpl;
 
@@ -204,6 +267,12 @@ abstract class _ExportDocument implements ExportDocument {
   String get title;
   @override
   List<DocumentNode> get nodes;
+  @override
+  String? get icon;
+  @override
+  Uint8List? get iconImageBytes;
+  @override
+  Uint8List? get coverImageBytes;
   @override
   DateTime? get createdAt;
   @override

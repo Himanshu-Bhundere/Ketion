@@ -21,6 +21,62 @@ class PdfExporter implements ExportRepository {
         build: (pw.Context context) {
           final List<pw.Widget> widgets = [];
 
+          // Optional Page Cover Image
+          if (document.coverImageBytes != null &&
+              document.coverImageBytes!.isNotEmpty) {
+            try {
+              final coverProvider = pw.MemoryImage(document.coverImageBytes!);
+              widgets.add(
+                pw.Container(
+                  margin: const pw.EdgeInsets.only(bottom: 16),
+                  child: pw.ClipRRect(
+                    horizontalRadius: 6,
+                    verticalRadius: 6,
+                    child: pw.SizedBox(
+                      width: double.infinity,
+                      height: 150,
+                      child: pw.Image(
+                        coverProvider,
+                        fit: pw.BoxFit.cover,
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            } catch (_) {}
+          }
+
+          // Optional Page Cover Icon
+          pw.Widget? iconWidget;
+          if (document.iconImageBytes != null &&
+              document.iconImageBytes!.isNotEmpty) {
+            try {
+              final iconProvider = pw.MemoryImage(document.iconImageBytes!);
+              iconWidget = pw.Image(
+                iconProvider,
+                width: 36,
+                height: 36,
+                fit: pw.BoxFit.contain,
+              );
+            } catch (_) {}
+          } else if (document.icon != null &&
+              document.icon!.trim().isNotEmpty &&
+              document.icon!.trim().runes.every((r) => r <= 255)) {
+            iconWidget = pw.Text(
+              document.icon!.trim(),
+              style: const pw.TextStyle(fontSize: 28),
+            );
+          }
+
+          if (iconWidget != null) {
+            widgets.add(
+              pw.Container(
+                margin: const pw.EdgeInsets.only(bottom: 8),
+                child: iconWidget,
+              ),
+            );
+          }
+
           // Document Title
           widgets.add(
             pw.Header(

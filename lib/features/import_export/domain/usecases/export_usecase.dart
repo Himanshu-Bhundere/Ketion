@@ -1,7 +1,10 @@
 import 'dart:convert';
 import 'dart:io' as io;
+import 'dart:ui' as ui;
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
+import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 import 'package:ketion/features/blocks/domain/entities/block.dart';
 import 'package:ketion/features/editor/domain/models/block_data_models.dart';
@@ -415,12 +418,141 @@ class ExportUseCase {
       );
     }
 
+    final coverImageBytes = await _resolveCoverImageBytes(page.coverImage);
+    final iconImageBytes = await _rasterizeIconToPng(page.icon);
+
     return ExportDocument(
       title: page.title,
       nodes: nodes,
+      icon: page.icon,
+      iconImageBytes: iconImageBytes,
+      coverImageBytes: coverImageBytes,
       createdAt: page.createdAt,
       updatedAt: page.updatedAt,
     );
+  }
+
+  Future<Uint8List?> _resolveCoverImageBytes(String? coverImage) async {
+    if (coverImage == null) return null;
+    final trimmed = coverImage.trim();
+    if (trimmed.isEmpty) return null;
+
+    Uint8List? rawBytes;
+
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+      try {
+        final response = await http
+            .get(Uri.parse(trimmed))
+            .timeout(const Duration(seconds: 5));
+        if (response.statusCode == 200 && response.bodyBytes.isNotEmpty) {
+          rawBytes = response.bodyBytes;
+        }
+      } catch (_) {}
+    }
+
+    if (rawBytes == null && !kIsWeb) {
+      var localPath = trimmed;
+      if (localPath.startsWith('file://')) {
+        try {
+          localPath = Uri.parse(localPath).toFilePath();
+        } catch (_) {}
+      }
+      localPath = p.normalize(localPath);
+      try {
+        final file = io.File(localPath);
+        if (await file.exists()) {
+          rawBytes = await file.readAsBytes();
+        }
+      } catch (_) {}
+    }
+
+    if (rawBytes == null) {
+      final resolved = await _resolveAttachment(
+        attachmentId: trimmed,
+        defaultTypeLabel: 'Cover',
+      );
+      if (resolved.isAvailable && resolved.localFilePath != null) {
+        try {
+          final file = io.File(resolved.localFilePath!);
+          if (await file.exists()) {
+            rawBytes = await file.readAsBytes();
+          }
+        } catch (_) {}
+      }
+    }
+
+    if (rawBytes == null || rawBytes.isEmpty) return null;
+    return _normalizePdfImageBytes(rawBytes);
+  }
+
+  Uint8List? _normalizePdfImageBytes(Uint8List rawBytes) {
+    final isPng = rawBytes.length >= 4 &&
+        rawBytes[0] == 0x89 &&
+        rawBytes[1] == 0x50 &&
+        rawBytes[2] == 0x4E &&
+        rawBytes[3] == 0x47;
+    final isJpeg =
+        rawBytes.length >= 2 && rawBytes[0] == 0xFF && rawBytes[1] == 0xD8;
+    if (isPng || isJpeg) {
+      return rawBytes;
+    }
+    try {
+      final decoded = img.decodeImage(rawBytes);
+      if (decoded != null) {
+        return Uint8List.fromList(img.encodePng(decoded));
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<Uint8List?> _rasterizeIconToPng(String? icon) async {
+    if (icon == null) return null;
+    final trimmed = icon.trim();
+    if (trimmed.isEmpty) return null;
+
+    try {
+      const double canvasSize = 96.0;
+      final recorder = ui.PictureRecorder();
+      final canvas = ui.Canvas(
+        recorder,
+        const ui.Rect.fromLTWH(0, 0, canvasSize, canvasSize),
+      );
+      final builder = ui.ParagraphBuilder(
+        ui.ParagraphStyle(
+          textAlign: ui.TextAlign.center,
+          fontSize: 64,
+        ),
+      )
+        ..pushStyle(
+          ui.TextStyle(
+            color: const ui.Color(0xFF000000),
+            fontSize: 64,
+            fontFamilyFallback: const [
+              'Segoe UI Emoji',
+              'Apple Color Emoji',
+              'Noto Color Emoji',
+            ],
+          ),
+        )
+        ..addText(trimmed);
+      final paragraph = builder.build()
+        ..layout(const ui.ParagraphConstraints(width: canvasSize));
+      final dy = ((canvasSize - paragraph.height) / 2).clamp(0.0, canvasSize);
+      canvas.drawParagraph(paragraph, ui.Offset(0, dy));
+      final picture = recorder.endRecording();
+      final image = picture.toImageSync(canvasSize.toInt(), canvasSize.toInt());
+      try {
+        final byteData = await image
+            .toByteData(format: ui.ImageByteFormat.png)
+            .timeout(const Duration(seconds: 2));
+        return byteData?.buffer.asUint8List();
+      } finally {
+        image.dispose();
+        picture.dispose();
+      }
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<_ResolvedAttachment> _resolveAttachment({

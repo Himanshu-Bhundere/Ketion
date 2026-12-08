@@ -103,7 +103,7 @@ class _CreateReminderDialogState extends ConsumerState<CreateReminderDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final pagesAsync = ref.watch(recentPagesProvider);
+    final pagesAsync = ref.watch(allPagesProvider);
 
     return AlertDialog(
       title: const Text('New Reminder'),
@@ -125,6 +125,7 @@ class _CreateReminderDialogState extends ConsumerState<CreateReminderDialog> {
                 _selectedPageId = pages.first.id;
               }
               return DropdownButtonFormField<String>(
+                isExpanded: true,
                 initialValue: _selectedPageId,
                 items: pages.map((p) {
                   return DropdownMenuItem(

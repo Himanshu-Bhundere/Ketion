@@ -18,10 +18,17 @@ class SnoozeReminderUseCase {
     final reminder = await repository.getReminder(reminderId);
     if (reminder == null) return;
 
-    if (occurrenceTime != null && reminder.reminderTime != occurrenceTime) {
-      appLogger.d(
-          'SnoozeReminderUseCase: Stale event for $reminderId. Ignoring snooze.',);
-      return;
+    if (occurrenceTime != null) {
+      final matchesReminder =
+          reminder.reminderTime.isAtSameMomentAs(occurrenceTime);
+      final matchesSnooze = reminder.snoozeUntil != null &&
+          reminder.snoozeUntil!.isAtSameMomentAs(occurrenceTime);
+      if (!matchesReminder && !matchesSnooze) {
+        appLogger.d(
+          'SnoozeReminderUseCase: Stale event for $reminderId. Ignoring snooze.',
+        );
+        return;
+      }
     }
 
     final snoozeUntil = DateTime.now().add(const Duration(minutes: 10));

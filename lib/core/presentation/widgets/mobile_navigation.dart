@@ -49,21 +49,24 @@ class MobileNavigation extends StatelessWidget {
           ),
         ],
       ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: () async {
-          final page = await CreateActionSheet.show(context);
-          if (page != null && context.mounted) {
-            unawaited(
-              context.pushNamed(
-                Routes.editorName,
-                pathParameters: {'pageId': page.id},
-                extra: const {'focusTitle': true},
-              ),
-            );
-          }
-        },
-        child: const Icon(Icons.add),
-      ),
+      floatingActionButton: (navigationShell.currentIndex == 0 ||
+              navigationShell.currentIndex == 3)
+          ? null
+          : FloatingActionButton(
+              onPressed: () async {
+                final page = await CreateActionSheet.show(context);
+                if (page != null && context.mounted) {
+                  unawaited(
+                    context.pushNamed(
+                      Routes.editorName,
+                      pathParameters: {'pageId': page.id},
+                      extra: const {'focusTitle': true},
+                    ),
+                  );
+                }
+              },
+              child: const Icon(Icons.add),
+            ),
     );
   }
 }

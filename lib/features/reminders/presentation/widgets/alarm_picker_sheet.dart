@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:ketion/core/bootstrap/notification_bootstrap.dart';
 import 'package:ketion/features/reminders/presentation/providers/reminder_providers.dart';
 import 'package:ketion/features/reminders/domain/models/reminder_recurrence.dart';
 import 'package:ketion/features/reminders/domain/models/reminder_kind.dart';
@@ -150,9 +151,8 @@ class _AlarmPickerSheetState extends ConsumerState<AlarmPickerSheet> {
                       try {
 
                         if (Platform.isAndroid) {
-                          final plugin = FlutterLocalNotificationsPlugin();
-                          final androidPlugin =
-                              plugin.resolvePlatformSpecificImplementation<
+                          final androidPlugin = NotificationBootstrap.plugin
+                              .resolvePlatformSpecificImplementation<
                                   AndroidFlutterLocalNotificationsPlugin>();
                           if (androidPlugin != null) {
                             try {

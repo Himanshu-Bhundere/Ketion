@@ -121,8 +121,15 @@ class LocalNotificationScheduler implements ReminderScheduler {
       ],
     );
 
-    const iOSDetails = DarwinNotificationDetails(
+    final iOSDetails = DarwinNotificationDetails(
       categoryIdentifier: 'reminder_actions',
+      presentAlert: true,
+      presentBanner: true,
+      presentList: true,
+      presentSound: true,
+      interruptionLevel: reminder.kind == ReminderKind.alarm
+          ? InterruptionLevel.timeSensitive
+          : InterruptionLevel.active,
     );
 
     final windowsDetails = WindowsNotificationDetails(

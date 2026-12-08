@@ -11,6 +11,7 @@ import 'package:ketion/core/theme/app_colors.dart';
 import 'package:ketion/core/router/app_router.dart';
 import 'package:ketion/core/router/routes.dart';
 import 'package:ketion/features/settings/presentation/providers/settings_providers.dart';
+import 'package:ketion/features/reminders/domain/models/reminder_kind.dart';
 import 'package:ketion/features/reminders/presentation/providers/reminder_providers.dart';
 import 'package:ketion/core/bootstrap/notification_bootstrap.dart';
 import 'package:ketion/features/assistive_ball/presentation/widgets/root_assistive_ball_overlay.dart';
@@ -45,7 +46,10 @@ class KetionApp extends ConsumerStatefulWidget {
 class _KetionAppState extends ConsumerState<KetionApp>
     with WidgetsBindingObserver {
   Timer? _reminderCleanupTimer;
+  Timer? _alarmWatchTimer;
+  final Set<String> _triggeredAlarmKeys = {};
   bool _isReminderCleanupRunning = false;
+  bool _isAlarmCheckRunning = false;
   StreamSubscription<List<IncomingShareItem>>? _shareSubscription;
 
   Future<void> _restoreReminderSchedules() async {
@@ -90,6 +94,65 @@ class _KetionAppState extends ConsumerState<KetionApp>
     } catch (error, stackTrace) {
       debugPrint('Reminder schedule restoration failed: $error');
       debugPrintStack(stackTrace: stackTrace);
+    }
+  }
+
+  Future<void> _checkForegroundAlarms() async {
+    final lifecycleState = WidgetsBinding.instance.lifecycleState;
+    final canRing = lifecycleState == null ||
+        lifecycleState == AppLifecycleState.resumed ||
+        (!kIsWeb &&
+            defaultTargetPlatform == TargetPlatform.windows &&
+            lifecycleState == AppLifecycleState.inactive);
+    if (_isAlarmCheckRunning || !mounted || !canRing) {
+      return;
+    }
+
+    _isAlarmCheckRunning = true;
+    try {
+      final reminders = await ref
+          .read(reminderRepositoryProvider)
+          .watchAllActiveReminders()
+          .first;
+      final now = DateTime.now();
+
+      for (final reminder in reminders) {
+        if (reminder.kind != ReminderKind.alarm ||
+            reminder.completed ||
+            reminder.deleted) {
+          continue;
+        }
+
+        final fireTime = (reminder.snoozeUntil != null &&
+                reminder.snoozeUntil!.isAfter(reminder.reminderTime))
+            ? reminder.snoozeUntil!
+            : reminder.reminderTime;
+        final key = '${reminder.id}_${fireTime.toUtc().millisecondsSinceEpoch}';
+        if (_triggeredAlarmKeys.contains(key)) {
+          continue;
+        }
+
+        final diff = now.difference(fireTime);
+        if (!diff.isNegative && diff < const Duration(minutes: 5)) {
+          _triggeredAlarmKeys.add(key);
+          final currentPath = appRouter
+              .routerDelegate.currentConfiguration.lastOrNull?.matchedLocation;
+          if (currentPath != '/alarm-ringing/${reminder.id}') {
+            await NotificationBootstrap.bringWindowsAppToFront();
+            await appRouter.pushNamed(
+              Routes.alarmRingingName,
+              pathParameters: {'reminderId': reminder.id},
+              extra: {'occurrenceTime': fireTime},
+            );
+          }
+          break;
+        }
+      }
+    } catch (error, stackTrace) {
+      debugPrint('Foreground alarm check failed: $error');
+      debugPrintStack(stackTrace: stackTrace);
+    } finally {
+      _isAlarmCheckRunning = false;
     }
   }
 
@@ -154,6 +217,10 @@ class _KetionAppState extends ConsumerState<KetionApp>
       const Duration(seconds: 15),
       (_) => _cleanupExpiredReminders(),
     );
+    _alarmWatchTimer = Timer.periodic(
+      const Duration(seconds: 5),
+      (_) => unawaited(_checkForegroundAlarms()),
+    );
 
     // Eagerly connect notification action dispatcher to Riverpod
     Future.microtask(() async {
@@ -204,6 +271,7 @@ class _KetionAppState extends ConsumerState<KetionApp>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       _cleanupExpiredReminders();
+      unawaited(_checkForegroundAlarms());
 
       final shareService = ref.read(incomingShareServiceProvider);
       unawaited(_consumePendingShares(shareService));
@@ -214,6 +282,7 @@ class _KetionAppState extends ConsumerState<KetionApp>
   void dispose() {
     _shareSubscription?.cancel();
     _reminderCleanupTimer?.cancel();
+    _alarmWatchTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }

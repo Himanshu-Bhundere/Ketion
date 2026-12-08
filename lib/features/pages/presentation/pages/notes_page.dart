@@ -28,6 +28,7 @@ class NotesPage extends ConsumerStatefulWidget {
 class _NotesPageState extends ConsumerState<NotesPage> {
   NoteSortOption _sortOption = NoteSortOption.dateUpdated;
   NoteViewType _viewType = NoteViewType.list;
+  bool _favoritesOnly = false;
 
   @override
   Widget build(BuildContext context) {
@@ -37,6 +38,15 @@ class _NotesPageState extends ConsumerState<NotesPage> {
       appBar: AppBar(
         title: const Text('All Notes'),
         actions: [
+          IconButton(
+            icon: Icon(_favoritesOnly ? Icons.star : Icons.star_outline),
+            tooltip: _favoritesOnly ? 'Show All Notes' : 'Show Favorites Only',
+            onPressed: () {
+              setState(() {
+                _favoritesOnly = !_favoritesOnly;
+              });
+            },
+          ),
           IconButton(
             icon: Icon(
               _viewType == NoteViewType.list
@@ -118,7 +128,33 @@ class _NotesPageState extends ConsumerState<NotesPage> {
             );
           }
 
-          final sortedPages = List<entity.Page>.from(pages);
+          final filteredPages = _favoritesOnly
+              ? pages.where((p) => p.isFavorite).toList()
+              : pages;
+          if (_favoritesOnly && filteredPages.isEmpty) {
+            return Center(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(
+                    Icons.star_outline,
+                    size: 48,
+                    color: Theme.of(context).colorScheme.outline,
+                  ),
+                  const SizedBox(height: AppSpacing.md),
+                  const Text('No favorite notes yet', style: AppTypography.title),
+                  const SizedBox(height: AppSpacing.sm),
+                  const Text(
+                    'Open a note menu (...) and tap Favorite to star it.',
+                    style: AppTypography.body,
+                    textAlign: TextAlign.center,
+                  ),
+                ],
+              ),
+            );
+          }
+
+          final sortedPages = List<entity.Page>.from(filteredPages);
           switch (_sortOption) {
             case NoteSortOption.dateUpdated:
               sortedPages.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));

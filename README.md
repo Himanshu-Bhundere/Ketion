@@ -7,23 +7,26 @@ Ketion is a modern, offline-first, cross-platform note-taking and knowledge base
 ## Key Features
 
 ### 1. Block-Based Rich Text Editor
-* **Modular Block Architecture:** Headings, paragraphs, task lists / checkboxes, numbered and bulleted lists, quotes, dividers, and callouts.
-* **Multimedia Blocks:** Inline images, native video playback (`video_player` / `video_player_win`), audio player (`just_audio`), and file attachments.
+* **Modular Block Architecture:** Headings, paragraphs, task lists / checkboxes, numbered and bulleted lists, toggles, tables (with bold heading rows), quotes, dividers, callouts, and web link blocks (`webLink`).
+* **Multimedia Blocks:** Inline images, native video playback (`video_player` / `video_player_win`), audio player (`just_audio`) with inline captions and duration/scrubbing controls, and PDF/file attachments.
 * **Math & Code:** LaTeX / KaTeX mathematical equations (`flutter_math_fork`) and syntax-highlighted code blocks.
-* **Interactive Drag-and-Drop:** Reorder blocks with native desktop and mobile drag gestures.
+* **Interactive Editing & Reordering:** Reorder blocks with native desktop and mobile drag gestures, floating formatting/reordering toolbar on mobile and focused desktop views, improved tap-to-focus and toggle exit handling, and resilient offline mutation persistence.
 
 ### 2. Universal Cross-Platform Share Target
-* **iOS Share Extension (`KetionShareExtension`):** Native App Extension accepting images, videos/movies (`public.movie`, `public.video`, `com.apple.quicktime-movie`), PDFs, URLs, and plain text directly from Apple Photos, Safari, Instagram, Files, and third-party apps via App Groups (`group.com.example.ketion`).
-* **Android Share Target:** Responds to `ACTION_SEND` and `ACTION_SEND_MULTIPLE` for `image/*`, `video/*`, `audio/*`, `application/pdf`, and `text/plain`. Resolves Content URIs and stream data to a staging pipeline.
-* **Windows Drag & Drop and CLI:** Supports OLE desktop drop (`desktop_drop`, `super_drag_and_drop`) and command-line file arguments on application launch.
-* **Smart Routing:** Shared content automatically attaches to the currently active note or the last opened note without interrupting your workflow.
+* **iOS Share Extension (`KetionShareExtension`):** Native App Extension accepting images, videos/movies (`public.movie`, `public.video`, `com.apple.quicktime-movie`), PDFs, URLs, and plain text directly from Apple Photos, Safari, Instagram, Files, and third-party apps via dynamic App Group resolution (`group.com.example.ketion`) with chunked pasteboard ingestion, iCloud file coordination, and `ketion://share` fallback handling.
+* **Android Share Target:** Responds to `ACTION_SEND` and `ACTION_SEND_MULTIPLE` for `image/*`, `video/*`, `audio/*`, `application/pdf`, and `text/plain`. Offloads Content URI and virtual stream ingestion to a background executor with expanded MIME-to-extension normalization.
+* **Windows Drag & Drop and CLI:** Supports OLE desktop drop (`desktop_drop`, `super_drag_and_drop`), file URI parsing (including localhost/UNC/drive paths), and command-line file arguments on application launch.
+* **Smart Routing:** Shared content attaches to the currently active note or prompts the picker, persisting shared URLs as `webLink` blocks without interrupting your workflow.
 
 ### 3. Floating Assistive Ball (Quick Capture)
 * **Android Floating Bubble:** Background overlay service (`AssistiveBallService`) with draggable assistive ball and floating quick-note dialog (`SYSTEM_ALERT_WINDOW` / foreground service).
 * **Windows Floating Overlay:** Custom Win32 topmost window (`assistive_ball_window.cpp`) with DWM modern rounded corners for distraction-free quick capture over any running application.
+* **Overlay Media Support:** Standalone floating note previews and embedded audio sliders are wrapped in an isolated `Overlay` so rich multimedia blocks render properly above the main `Navigator`.
 
 ### 4. Offline-First Storage & Cloud Synchronization
-* **Local-First Database:** Powered by Drift (SQLite) with SQLite FTS5 for instant full-text search across all notes, tags, and block content.
+* **Local-First Database:** Powered by Drift (SQLite) with SQLite FTS5 for instant full-text search across all notes, tags, and block content (automatically cleared when navigating away).
+* **Favorites & Organization:** Dedicated Favorites filter toggle on the All Notes page, plus collections, multi-colored tags, and trash/restore support.
+* **Backup & Restore:** Packages the SQLite database and media attachments into a ZIP archive with safe pending-restore handling on restart.
 * **Google Drive Sync:** Bidirectional background and manual sync via Google Drive API with automatic conflict resolution and offline write queues.
 
 ### 5. Native Android Widgets
@@ -32,10 +35,12 @@ Ketion is a modern, offline-first, cross-platform note-taking and knowledge base
 * **Sync Status Widget:** Live indicator of cloud sync and pending local modifications backed by an isolated snapshot database (`widget_snapshot.sqlite`).
 
 ### 6. Timezone-Aware Reminders & Full-Screen Alarms
-* Exact alarms (`SCHEDULE_EXACT_ALARM`, `USE_FULL_SCREEN_INTENT`) with full-screen ringing UI, audio alerts, snoozing, and device boot auto-rescheduling (`BOOT_COMPLETED`).
+* Exact alarms (`SCHEDULE_EXACT_ALARM`, `USE_FULL_SCREEN_INTENT`) with full-screen ringing UI, audio alerts, occurrence-aware snoozing, device boot auto-rescheduling (`BOOT_COMPLETED`), and Windows toast action hardening.
+* **Cross-Platform Alarm Ringing:** Foreground alarm watcher triggers the ringing screen across Windows, Android, and iOS (bringing the Windows window to front), backed by iOS `UNUserNotificationCenter` foreground delegate presentation and time-sensitive interruption levels.
+* **Quick Creation:** Dedicated Reminders FAB without mobile shell overlap, with access to all notes when linking a reminder.
 
 ### 7. Multi-Format Import & Export
-* Export entire notes or workspaces to **PDF** (with customizable typography and layout via `printing`), **Markdown**, and **HTML**.
+* Export entire notes or workspaces to **PDF** (embedding page cover image, icon, and customizable layout via `printing`), **Markdown**, and **HTML**.
 
 ---
 
@@ -79,7 +84,7 @@ lib/
 
 | Platform | Minimum Version | Native Capabilities |
 | :--- | :--- | :--- |
-| **iOS** | iOS 14.0+ | Share Extension (`.appex`), App Groups, Custom Document Types, SceneDelegate file dispatch |
+| **iOS** | iOS 14.0+ | Share Extension (`.appex`), App Groups, Custom Document Types, Files audio picker (`.mp3`, `.m4a`, `.wav`, `.aac`, `.flac`), SceneDelegate file dispatch, foreground notification delegate |
 | **Android** | Android 8.0+ (API 26+) | Foreground Service Overlay, Glance AppWidgets, Exact Alarm Receiver, Content Resolver stream ingestion |
 | **Windows** | Windows 10+ (x64) | Win32 Assistive Ball Window, DWM rounded corners, OLE Drag & Drop, Inno Setup installer |
 
@@ -122,6 +127,7 @@ cd ..
 flutter run -d ios
 ```
 *Note for Share Extension:* Ensure both `Runner` and `KetionShareExtension` targets share the same Development Team and App Group (`group.com.example.ketion`) in Xcode.
+*Note for iOS Alarms:* For custom background alarm audio on iOS, bundle a `<= 30s` `.caf` file in `ios/Runner` via Xcode and reference it in notification details.
 
 ### Android
 ```bash

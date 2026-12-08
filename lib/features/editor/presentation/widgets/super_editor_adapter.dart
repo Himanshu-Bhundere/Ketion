@@ -131,6 +131,11 @@ class KetionSuperEditorAdapter {
       if (nodes.isEmpty) {
         final node =
             ParagraphNode(id: Editor.createNodeId(), text: AttributedText());
+        _registry.registerPendingMapping(
+          nodeId: node.id,
+          blockId: const Uuid().v7(),
+        );
+        _pendingInsertNodeIds.add(node.id);
         nodes.add(node);
       }
 
@@ -144,6 +149,9 @@ class KetionSuperEditorAdapter {
     document = doc;
     editor = ed;
     document.addListener(_onDocumentChange);
+    if (_pendingInsertNodeIds.isNotEmpty) {
+      unawaited(flushPendingChanges());
+    }
   }
 
   void dispose() {

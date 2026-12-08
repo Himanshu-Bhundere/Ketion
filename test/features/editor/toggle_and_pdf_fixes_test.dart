@@ -65,6 +65,9 @@ class TestPersistenceCoordinator implements EditorPersistenceCoordinator {
   bool get hasFailedMutations => false;
 
   @override
+  String? get lastError => null;
+
+  @override
   bool get hasPendingMutations => false;
 
   @override

@@ -15,6 +15,7 @@ class EditorPersistenceCoordinator {
   final List<EditorPersistenceMutation> _queue = [];
   final List<EditorPersistenceMutation> _failed = [];
   final List<EditorPersistenceMutation> _blocked = [];
+  String? _lastError;
 
   final Map<String, UpdateBlockMutation> _pendingUpdates = {};
   final Map<String, int> _pendingVersionState = {};
@@ -33,6 +34,7 @@ class EditorPersistenceCoordinator {
       _failed.isNotEmpty ||
       _blocked.isNotEmpty;
   bool get hasFailedMutations => _failed.isNotEmpty;
+  String? get lastError => _lastError;
   List<EditorPersistenceMutation> get failedMutations =>
       List.unmodifiable([..._failed, ..._blocked]);
 
@@ -228,9 +230,10 @@ class EditorPersistenceCoordinator {
 
           _successController.add(mutation);
         } catch (error, stackTrace) {
+          _lastError =
+              '${mutation.runtimeType} (${mutation.affectedBlockIds.join(",")}): $error';
           debugPrint(
-            'KETION: Mutation failed '
-            '(${mutation.runtimeType}): $error',
+            'KETION: Mutation failed ($_lastError)',
           );
           debugPrintStack(stackTrace: stackTrace);
           _failed.add(mutation);
@@ -266,6 +269,7 @@ class EditorPersistenceCoordinator {
     final toRetry = <EditorPersistenceMutation>[..._failed, ..._blocked];
     _failed.clear();
     _blocked.clear();
+    _lastError = null;
 
     _queue.insertAll(0, toRetry);
     _scheduleProcessing();

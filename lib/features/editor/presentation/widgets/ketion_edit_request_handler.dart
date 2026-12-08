@@ -79,6 +79,45 @@ EditRequestHandler createKetionRequestHandler({
       return listOrTaskNewlineCommand;
     }
 
+    // Intercept mobile IME newlines inside callouts so they go through
+    // SplitCalloutCommand and semantic persistence instead of falling back to
+    // SuperEditor's default SplitParagraphCommand.
+    if (request is InsertNewlineAtCaretRequest) {
+      final sel = editor.composer.selection;
+      final node =
+          sel != null ? editor.document.getNodeById(sel.extent.nodeId) : null;
+      if (sel != null && sel.isCollapsed && node is KetionCalloutNode) {
+        adapter.flushPendingChanges();
+        final identityError = _validateIdentity(
+          SplitBlockMutation(
+            originalNodeId: node.id,
+            newNodeId: request.newNodeId,
+          ),
+          registry,
+          snapshot,
+        );
+        if (identityError != null) {
+          debugPrint('KETION: Cannot split callout: $identityError');
+          return _FizzleCommand(reason: identityError);
+        }
+        final pos = sel.extent.nodePosition;
+        final splitOffset =
+            pos is TextNodePosition ? pos.offset : node.text.length;
+        return _KetionDelegatingCommand(
+          mutation: SplitBlockMutation(
+            originalNodeId: node.id,
+            newNodeId: request.newNodeId,
+          ),
+          originalRequest: SplitCalloutRequest(
+            nodeId: node.id,
+            newNodeId: request.newNodeId,
+            splitOffset: splitOffset,
+          ),
+          persistence: persistence,
+        );
+      }
+    }
+
     // Let all requests pass through to semantic translation
 
     final mutation = _translateRequest(request, registry);

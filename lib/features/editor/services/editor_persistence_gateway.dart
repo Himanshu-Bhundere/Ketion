@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import '../../../core/utils/result.dart';
 import '../../blocks/domain/entities/block.dart';
 import '../../blocks/domain/repositories/block_repository.dart';
 import 'editor_persistence_coordinator.dart';
@@ -9,6 +10,26 @@ class RepositoryEditorPersistenceGateway implements EditorPersistenceGateway {
   final BlockRepository repository;
 
   RepositoryEditorPersistenceGateway({required this.repository});
+
+  Future<Result<void>> _updateWithVersionFallback(
+    Block updated,
+    int expectedVersion,
+  ) async {
+    var result = await repository.updateBlock(
+      updated,
+      expectedVersion: expectedVersion,
+    );
+    if (result.isError) {
+      final latest = await _persistedBlock(updated.id);
+      if (latest != null && latest.version != expectedVersion) {
+        result = await repository.updateBlock(
+          updated,
+          expectedVersion: latest.version,
+        );
+      }
+    }
+    return result;
+  }
 
   @override
   Future<void> executeMutation(EditorPersistenceMutation mutation) async {
@@ -21,9 +42,9 @@ class RepositoryEditorPersistenceGateway implements EditorPersistenceGateway {
           parentBlockId: mutation.parentBlockId,
           position: mutation.position,
         );
-        final result = await repository.updateBlock(
+        final result = await _updateWithVersionFallback(
           updated,
-          expectedVersion: mutation.expectedVersion,
+          mutation.expectedVersion,
         );
         if (result.isError) {
           throw Exception(result.fold((_) => '', (f) => f.toString()));
@@ -61,13 +82,42 @@ class RepositoryEditorPersistenceGateway implements EditorPersistenceGateway {
       );
       final result = await repository.createBlock(block);
       if (result.isError) {
+        final existing = await _persistedBlock(block.id);
+        if (existing != null) {
+          final updateResult = await _updateWithVersionFallback(
+            existing.copyWith(
+              parentBlockId: block.parentBlockId,
+              type: block.type,
+              position: block.position,
+              data: block.data,
+              deleted: false,
+            ),
+            existing.version,
+          );
+          if (updateResult.isError) {
+            throw Exception(updateResult.fold((_) => '', (f) => f.toString()));
+          }
+          return;
+        }
         throw Exception(result.fold((_) => '', (f) => f.toString()));
       }
     } else if (mutation is DeleteBlockMutation) {
-      final result = await repository.deleteBlock(
+      var result = await repository.deleteBlock(
         mutation.blockId,
         expectedVersion: mutation.expectedVersion,
       );
+      if (result.isError) {
+        final existing = await _persistedBlock(mutation.blockId);
+        if (existing == null || existing.deleted) {
+          return;
+        }
+        if (existing.version != mutation.expectedVersion) {
+          result = await repository.deleteBlock(
+            mutation.blockId,
+            expectedVersion: existing.version,
+          );
+        }
+      }
       if (result.isError) {
         throw Exception(result.fold((_) => '', (f) => f.toString()));
       }
@@ -95,11 +145,18 @@ class RepositoryEditorPersistenceGateway implements EditorPersistenceGateway {
           createdAt: mutation.createdAt,
           updatedAt: mutation.createdAt,
         );
-        final result = await repository.splitBlock(
+        var result = await repository.splitBlock(
           updatedOriginalBlock: updatedOld,
           originalExpectedVersion: mutation.expectedVersion,
           newBlock: newBlock,
         );
+        if (result.isError && oldBlock.version != mutation.expectedVersion) {
+          result = await repository.splitBlock(
+            updatedOriginalBlock: updatedOld,
+            originalExpectedVersion: oldBlock.version,
+            newBlock: newBlock,
+          );
+        }
         if (result.isError) {
           throw Exception(result.fold((_) => '', (f) => f.toString()));
         }
@@ -133,9 +190,9 @@ class RepositoryEditorPersistenceGateway implements EditorPersistenceGateway {
           parentBlockId: mutation.parentBlockId,
           position: mutation.position,
         );
-        final result = await repository.updateBlock(
+        final result = await _updateWithVersionFallback(
           updated,
-          expectedVersion: mutation.expectedVersion,
+          mutation.expectedVersion,
         );
         if (result.isError) {
           throw Exception(result.fold((_) => '', (f) => f.toString()));
@@ -154,9 +211,9 @@ class RepositoryEditorPersistenceGateway implements EditorPersistenceGateway {
               ? (mutation.position ?? block.position)
               : block.position,
         );
-        final result = await repository.updateBlock(
+        final result = await _updateWithVersionFallback(
           updated,
-          expectedVersion: mutation.expectedVersion,
+          mutation.expectedVersion,
         );
         if (result.isError) {
           throw Exception(result.fold((_) => '', (f) => f.toString()));

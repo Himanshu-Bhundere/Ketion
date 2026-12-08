@@ -437,17 +437,6 @@ class _SwipeIndentationWrapperState extends State<SwipeIndentationWrapper> {
     }
   }
 
-  void _onDoubleTap() {
-    final node = widget.document.getNodeById(widget.nodeId);
-    if (node != null && isNodeInsideToggle(node, widget.document)) {
-      exitToggle(
-        editor: widget.editor,
-        document: widget.document,
-        nodeId: widget.nodeId,
-      );
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final visualOffset =
@@ -459,11 +448,42 @@ class _SwipeIndentationWrapperState extends State<SwipeIndentationWrapper> {
       onHorizontalDragUpdate: _onHorizontalDragUpdate,
       onHorizontalDragEnd: _onHorizontalDragEnd,
       onHorizontalDragCancel: _onHorizontalDragCancel,
-      onDoubleTap: _onDoubleTap,
       child: Transform.translate(
         offset: Offset(visualOffset, 0),
         child: widget.child,
       ),
     );
+  }
+}
+
+/// Handles double-tap-to-exit-toggle inside SuperEditor's own tap pipeline so
+/// per-block wrappers do not register competing DoubleTapGestureRecognizers
+/// that interfere with single-tap focus and caret placement.
+class ToggleExitTapDelegate extends ContentTapDelegate {
+  ToggleExitTapDelegate({
+    required this.editor,
+    required this.document,
+  });
+
+  final Editor editor;
+  final Document document;
+
+  @override
+  TapHandlingInstruction onDoubleTap(DocumentTapDetails details) {
+    final position = details.documentLayout
+        .getDocumentPositionNearestToOffset(details.layoutOffset);
+    if (position == null) {
+      return TapHandlingInstruction.continueHandling;
+    }
+    final node = document.getNodeById(position.nodeId);
+    if (node != null && isNodeInsideToggle(node, document)) {
+      exitToggle(
+        editor: editor,
+        document: document,
+        nodeId: node.id,
+      );
+      return TapHandlingInstruction.halt;
+    }
+    return TapHandlingInstruction.continueHandling;
   }
 }

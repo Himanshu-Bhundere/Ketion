@@ -12,6 +12,8 @@
 	<string>Ketion uses your camera to capture photos and videos for your notes.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Ketion accesses your photo library to attach images and videos to your notes.</string>
+	<key>NSAppleMusicUsageDescription</key>
+	<string>Ketion accesses your media library to attach audio files to your notes.</string>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>

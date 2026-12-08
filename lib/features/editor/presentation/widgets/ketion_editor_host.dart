@@ -13,6 +13,7 @@ class KetionEditorHost extends StatefulWidget {
   final Future<Result<void>> Function(double)? onCoverPositionChanged;
   final EditorOpenTarget? openTarget;
   final ScrollController? scrollController;
+  final bool isKeyboardVisible;
 
   const KetionEditorHost({
     super.key,
@@ -24,6 +25,7 @@ class KetionEditorHost extends StatefulWidget {
     this.focusTitle = false,
     this.openTarget,
     this.scrollController,
+    this.isKeyboardVisible = false,
   });
 
   // Development-only migration switch.
@@ -53,6 +55,7 @@ class KetionEditorHostState extends State<KetionEditorHost> {
         onCoverPositionChanged: widget.onCoverPositionChanged,
         openTarget: widget.openTarget,
         scrollController: widget.scrollController,
+        isKeyboardVisible: widget.isKeyboardVisible,
       );
     } else {
       return BlockEditorWidget(

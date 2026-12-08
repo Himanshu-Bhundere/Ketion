@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -109,6 +110,15 @@ class _EditorPageState extends ConsumerState<EditorPage> {
     });
 
     _pageUpdateChains[widget.pageId] = currentUpdate;
+    currentUpdate.then(
+      (result) {
+        if (result is Success &&
+            identical(_pageUpdateChains[widget.pageId], currentUpdate)) {
+          unawaited(_pageUpdateChains.remove(widget.pageId));
+        }
+      },
+      onError: (_) {},
+    );
     return currentUpdate;
   }
 
@@ -120,10 +130,29 @@ class _EditorPageState extends ConsumerState<EditorPage> {
       final inFlightTitleUpdate = _pageUpdateChains[widget.pageId];
 
       if (inFlightTitleUpdate != null) {
-        final titleResult = await inFlightTitleUpdate;
+        final Result<void> titleResult;
+        try {
+          titleResult = await inFlightTitleUpdate;
+        } catch (_) {
+          if (identical(
+            _pageUpdateChains[widget.pageId],
+            inFlightTitleUpdate,
+          )) {
+            unawaited(_pageUpdateChains.remove(widget.pageId));
+          }
+          rethrow;
+        }
 
         if (titleResult is Error) {
-          throw StateError('Could not save the note title.');
+          if (identical(
+            _pageUpdateChains[widget.pageId],
+            inFlightTitleUpdate,
+          )) {
+            unawaited(_pageUpdateChains.remove(widget.pageId));
+          }
+          throw StateError(
+            'Could not save the note title: ${titleResult.failure}',
+          );
         }
       }
 
@@ -165,6 +194,7 @@ class _EditorPageState extends ConsumerState<EditorPage> {
 
   @override
   Widget build(BuildContext context) {
+    final isKeyboardVisible = MediaQuery.viewInsetsOf(context).bottom > 0;
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, result) {
@@ -181,6 +211,7 @@ class _EditorPageState extends ConsumerState<EditorPage> {
           pageId: widget.pageId,
           focusTitle: widget.focusTitle,
           openTarget: widget.openTarget,
+          isKeyboardVisible: isKeyboardVisible,
           onTitleChanged: (title) => _updatePage(title: title),
           onIconChanged: (icon) => _updatePage(icon: icon),
           onCoverChanged: (cover) => _updatePage(

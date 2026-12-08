@@ -58,6 +58,7 @@ class SuperEditorHost extends ConsumerStatefulWidget {
   final Future<Result<void>> Function(double)? onCoverPositionChanged;
   final EditorOpenTarget? openTarget;
   final ScrollController? scrollController;
+  final bool isKeyboardVisible;
 
   const SuperEditorHost({
     super.key,
@@ -69,6 +70,7 @@ class SuperEditorHost extends ConsumerStatefulWidget {
     this.focusTitle = false,
     this.openTarget,
     this.scrollController,
+    this.isKeyboardVisible = false,
   });
 
   @override
@@ -104,7 +106,7 @@ class SuperEditorHostState extends ConsumerState<SuperEditorHost> {
       if (!recovered) {
         throw StateError(
           'Could not save ${_coordinator.failedMutations.length} '
-          'editor mutation(s).',
+          'editor mutation(s). ${_coordinator.lastError ?? ''}'.trim(),
         );
       }
     }
@@ -115,7 +117,8 @@ class SuperEditorHostState extends ConsumerState<SuperEditorHost> {
     if (!persisted || _coordinator.hasPendingMutations) {
       throw StateError(
         'Failed to persist '
-        '${_coordinator.failedMutations.length} editor mutation(s).',
+        '${_coordinator.failedMutations.length} editor mutation(s). '
+        '${_coordinator.lastError ?? ''}'.trim(),
       );
     }
   }
@@ -463,11 +466,14 @@ class SuperEditorHostState extends ConsumerState<SuperEditorHost> {
   }
 
   Future<void> _handleAudioSlashSelected(SlashCommandTarget target) async {
+    final isIOS = !kIsWeb && io.Platform.isIOS;
     return _handleMediaSlashSelected(
       target,
-      FileType.audio,
+      isIOS ? FileType.custom : FileType.audio,
       'audio',
       (id, attachmentId) => KetionAudioNode(id: id, attachmentId: attachmentId),
+      allowedExtensions:
+          isIOS ? const ['mp3', 'm4a', 'wav', 'aac', 'flac'] : null,
     );
   }
 
@@ -958,11 +964,11 @@ class SuperEditorHostState extends ConsumerState<SuperEditorHost> {
     final page = pageAsync.valueOrNull;
     if (page == null) return const SizedBox.shrink();
 
-    final isKeyboardVisible = MediaQuery.of(context).viewInsets.bottom > 0;
     final isDesktop = Theme.of(context).platform == TargetPlatform.windows ||
         Theme.of(context).platform == TargetPlatform.macOS ||
         Theme.of(context).platform == TargetPlatform.linux;
-    final showToolbar = isKeyboardVisible || (isDesktop && _focusNode.hasFocus);
+    final showToolbar =
+        !isDesktop || _focusNode.hasFocus || widget.isKeyboardVisible;
 
     return Stack(
       children: [
@@ -1030,7 +1036,14 @@ class SuperEditorHostState extends ConsumerState<SuperEditorHost> {
           SuperEditor(
             scrollController: scrollController,
             editor: _editor,
-              focusNode: _focusNode,
+            focusNode: _focusNode,
+            contentTapDelegateFactories: [
+              superEditorLaunchLinkTapHandlerFactory,
+              (_) => ToggleExitTapDelegate(
+                    editor: _editor,
+                    document: _document,
+                  ),
+            ],
               stylesheet: (Theme.of(context).brightness == Brightness.dark
                       ? defaultStylesheet.copyWith(
                           addRulesAfter: [
@@ -1265,9 +1278,27 @@ class SuperEditorHostState extends ConsumerState<SuperEditorHost> {
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onTap: () {
+                  if (_document.isNotEmpty) {
+                    final lastNode = _document.last;
+                    _editor.execute([
+                      ChangeSelectionRequest(
+                        DocumentSelection.collapsed(
+                          position: DocumentPosition(
+                            nodeId: lastNode.id,
+                            nodePosition: lastNode is TextNode
+                                ? lastNode.endPosition
+                                : const UpstreamDownstreamNodePosition
+                                    .downstream(),
+                          ),
+                        ),
+                        SelectionChangeType.placeCaret,
+                        SelectionReason.userInteraction,
+                      ),
+                    ]);
+                  }
                   _focusNode.requestFocus();
                 },
-                child: const SizedBox(height: 120),
+                child: SizedBox(height: showToolbar ? 180 : 120),
               ),
             ),
           ],

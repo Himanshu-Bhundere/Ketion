@@ -270,15 +270,17 @@ class _AssistiveBallWidgetState extends ConsumerState<AssistiveBallWidget>
             top: panelTop,
             width: panelWidth,
             height: panelHeight,
-            child: NoteSelectorPanel(
-              onClose: () {
-                ref.read(assistiveBallProvider.notifier).closeNoteSelector();
-              },
-              onSelect: (pageId) {
-                ref
-                    .read(assistiveBallProvider.notifier)
-                    .openFloatingNote(pageId: pageId);
-              },
+            child: Overlay.wrap(
+              child: NoteSelectorPanel(
+                onClose: () {
+                  ref.read(assistiveBallProvider.notifier).closeNoteSelector();
+                },
+                onSelect: (pageId) {
+                  ref
+                      .read(assistiveBallProvider.notifier)
+                      .openFloatingNote(pageId: pageId);
+                },
+              ),
             ),
           ),
 
@@ -289,9 +291,11 @@ class _AssistiveBallWidgetState extends ConsumerState<AssistiveBallWidget>
             top: panelTop,
             width: panelWidth,
             height: panelHeight,
-            child: FloatingNoteView(
-              key: const ValueKey('in_app_floating_note_view'),
-              parentConstraints: widget.parentConstraints,
+            child: Overlay.wrap(
+              child: FloatingNoteView(
+                key: const ValueKey('in_app_floating_note_view'),
+                parentConstraints: widget.parentConstraints,
+              ),
             ),
           ),
 

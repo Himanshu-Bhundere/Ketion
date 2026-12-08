@@ -7,11 +7,13 @@ import '../../../../media/presentation/providers/attachment_provider.dart';
 
 class KetionAudioPlayerComponent extends ConsumerStatefulWidget {
   final String attachmentId;
+  final String? caption;
   final AudioPlayer Function()? playerFactory;
 
   const KetionAudioPlayerComponent({
     super.key,
     required this.attachmentId,
+    this.caption,
     this.playerFactory,
   });
 
@@ -241,59 +243,77 @@ class _KetionAudioPlayerComponentState
                         mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          SliderTheme(
-                            data: SliderThemeData(
-                              trackHeight: 2.0,
-                              thumbShape: const RoundSliderThumbShape(
-                                enabledThumbRadius: 6.0,
+                          if (widget.caption != null &&
+                              widget.caption!.isNotEmpty)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 4.0),
+                              child: Text(
+                                widget.caption!,
+                                style: Theme.of(context).textTheme.bodyMedium,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                               ),
-                              overlayShape: const RoundSliderOverlayShape(
-                                overlayRadius: 12.0,
-                              ),
-                              activeTrackColor:
-                                  Theme.of(context).colorScheme.primary,
-                              inactiveTrackColor: Theme.of(context)
-                                  .colorScheme
-                                  .surfaceContainerHighest,
                             ),
-                            child: Slider(
-                              value: sliderValue,
-                              onChangeStart: canSeek
-                                  ? (value) {
-                                      setState(() {
-                                        _isDragging = true;
-                                        _dragValue = value.clamp(0.0, 1.0);
-                                      });
-                                    }
-                                  : null,
-                              onChanged: canSeek
-                                  ? (value) {
-                                      final clamped = value.clamp(0.0, 1.0);
-                                      setState(() {
-                                        _isDragging = true;
-                                        _dragValue = clamped;
-                                        _position = Duration(
-                                          milliseconds:
-                                              (clamped * totalMs).round(),
-                                        );
-                                      });
-                                    }
-                                  : null,
-                              onChangeEnd: canSeek
-                                  ? (value) {
-                                      final clamped = value.clamp(0.0, 1.0);
-                                      final newPos = Duration(
-                                        milliseconds:
-                                            (clamped * totalMs).round(),
-                                      );
-                                      setState(() {
-                                        _isDragging = false;
-                                        _position = newPos;
-                                      });
-                                      unawaited(_player?.seek(newPos));
-                                    }
-                                  : null,
-                            ),
+                          Builder(
+                            builder: (sliderContext) {
+                              final slider = SliderTheme(
+                                data: SliderThemeData(
+                                  trackHeight: 2.0,
+                                  thumbShape: const RoundSliderThumbShape(
+                                    enabledThumbRadius: 6.0,
+                                  ),
+                                  overlayShape: const RoundSliderOverlayShape(
+                                    overlayRadius: 12.0,
+                                  ),
+                                  activeTrackColor:
+                                      Theme.of(sliderContext).colorScheme.primary,
+                                  inactiveTrackColor: Theme.of(sliderContext)
+                                      .colorScheme
+                                      .surfaceContainerHighest,
+                                ),
+                                child: Slider(
+                                  value: sliderValue,
+                                  onChangeStart: canSeek
+                                      ? (value) {
+                                          setState(() {
+                                            _isDragging = true;
+                                            _dragValue = value.clamp(0.0, 1.0);
+                                          });
+                                        }
+                                      : null,
+                                  onChanged: canSeek
+                                      ? (value) {
+                                          final clamped = value.clamp(0.0, 1.0);
+                                          setState(() {
+                                            _isDragging = true;
+                                            _dragValue = clamped;
+                                            _position = Duration(
+                                              milliseconds:
+                                                  (clamped * totalMs).round(),
+                                            );
+                                          });
+                                        }
+                                      : null,
+                                  onChangeEnd: canSeek
+                                      ? (value) {
+                                          final clamped = value.clamp(0.0, 1.0);
+                                          final newPos = Duration(
+                                            milliseconds:
+                                                (clamped * totalMs).round(),
+                                          );
+                                          setState(() {
+                                            _isDragging = false;
+                                            _position = newPos;
+                                          });
+                                          unawaited(_player?.seek(newPos));
+                                        }
+                                      : null,
+                                ),
+                              );
+                              return Overlay.maybeOf(sliderContext) != null
+                                  ? slider
+                                  : Overlay.wrap(child: slider);
+                            },
                           ),
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,

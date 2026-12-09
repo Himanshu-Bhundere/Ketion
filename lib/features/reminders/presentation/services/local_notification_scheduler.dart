@@ -20,6 +20,11 @@ int notificationIdFor(String id) {
 }
 
 class LocalNotificationScheduler implements ReminderScheduler {
+  static const int _iosAlarmRepeatCount = 2;
+
+  static int _iosAlarmPulseId(String id, int index) =>
+      notificationIdFor('${id}_ring_$index');
+
   final FlutterLocalNotificationsPlugin flutterLocalNotificationsPlugin;
 
   LocalNotificationScheduler(this.flutterLocalNotificationsPlugin);
@@ -121,13 +126,15 @@ class LocalNotificationScheduler implements ReminderScheduler {
       ],
     );
 
+    final isAlarm = reminder.kind == ReminderKind.alarm;
     final iOSDetails = DarwinNotificationDetails(
-      categoryIdentifier: 'reminder_actions',
+      categoryIdentifier: isAlarm ? 'alarm_actions' : 'reminder_actions',
+      sound: isAlarm ? 'alarm.caf' : null,
       presentAlert: true,
       presentBanner: true,
       presentList: true,
       presentSound: true,
-      interruptionLevel: reminder.kind == ReminderKind.alarm
+      interruptionLevel: isAlarm
           ? InterruptionLevel.timeSensitive
           : InterruptionLevel.active,
     );
@@ -187,6 +194,25 @@ class LocalNotificationScheduler implements ReminderScheduler {
           ? AndroidScheduleMode.alarmClock
           : AndroidScheduleMode.exactAllowWhileIdle,
     );
+
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS && isAlarm) {
+      for (int i = 1; i <= _iosAlarmRepeatCount; i++) {
+        await flutterLocalNotificationsPlugin.zonedSchedule(
+          id: _iosAlarmPulseId(reminder.id, i),
+          title: content?.title ??
+              (reminder.title.isEmpty ? 'Ketion Alarm' : reminder.title),
+          body: content?.body ??
+              ReminderDisplayFormatter.formatNotificationBody(
+                reminder.reminderTime,
+                recurrenceRule: reminder.recurrenceRule,
+              ),
+          payload: payload,
+          scheduledDate: scheduledTime.add(Duration(seconds: 30 * i)),
+          notificationDetails: NotificationDetails(iOS: iOSDetails),
+          androidScheduleMode: AndroidScheduleMode.alarmClock,
+        );
+      }
+    }
   }
 
   Future<void> showWindowsDiagnosticNotification() async {
@@ -259,6 +285,11 @@ class LocalNotificationScheduler implements ReminderScheduler {
   @override
   Future<void> cancelReminder(String id) async {
     await flutterLocalNotificationsPlugin.cancel(id: notificationIdFor(id));
+    for (int i = 1; i <= _iosAlarmRepeatCount; i++) {
+      await flutterLocalNotificationsPlugin.cancel(
+        id: _iosAlarmPulseId(id, i),
+      );
+    }
   }
 
   @override

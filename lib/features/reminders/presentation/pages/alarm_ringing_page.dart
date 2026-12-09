@@ -34,6 +34,9 @@ class _AlarmRingingPageState extends ConsumerState<AlarmRingingPage> {
     final player = _audioPlayer;
     if (player == null) return;
     try {
+      await ref
+          .read(reminderSchedulerProvider)
+          .cancelReminder(widget.reminderId);
       await player.setAsset('assets/audio/alarm.mp3');
       await player.setLoopMode(LoopMode.one);
       await player.play();

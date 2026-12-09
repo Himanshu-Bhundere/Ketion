@@ -173,6 +173,40 @@ class _KetionAppState extends ConsumerState<KetionApp>
     }
   }
 
+  Future<void> _openPendingAlarm(
+    PendingNotificationNavigation pending, {
+    int remainingAttempts = 20,
+  }) async {
+    if (!mounted) return;
+    final ctx = rootNavigatorKey.currentContext;
+    if (ctx != null && ctx.mounted) {
+      final currentPath = appRouter
+          .routerDelegate.currentConfiguration.lastOrNull?.matchedLocation;
+      if (currentPath != '/alarm-ringing/${pending.reminderId}') {
+        await NotificationBootstrap.bringWindowsAppToFront();
+        await appRouter.pushNamed(
+          Routes.alarmRingingName,
+          pathParameters: {'reminderId': pending.reminderId},
+          extra: {'occurrenceTime': pending.occurrenceTime},
+        );
+      }
+      return;
+    }
+
+    if (remainingAttempts <= 0) return;
+    Future.delayed(const Duration(milliseconds: 50), () {
+      if (!mounted) return;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        unawaited(
+          _openPendingAlarm(
+            pending,
+            remainingAttempts: remainingAttempts - 1,
+          ),
+        );
+      });
+    });
+  }
+
   Future<void> _dispatchIncomingShares(
     List<IncomingShareItem> items, {
     int remainingAttempts = 20,
@@ -245,12 +279,7 @@ class _KetionAppState extends ConsumerState<KetionApp>
       final pending = NotificationBootstrap.pendingNavigation;
       if (pending != null && pending.type == 'alarm') {
         NotificationBootstrap.pendingNavigation = null;
-        await NotificationBootstrap.bringWindowsAppToFront();
-        await appRouter.pushNamed(
-          Routes.alarmRingingName,
-          pathParameters: {'reminderId': pending.reminderId},
-          extra: {'occurrenceTime': pending.occurrenceTime},
-        );
+        unawaited(_openPendingAlarm(pending));
       }
     });
 

@@ -177,6 +177,26 @@ class NotificationBootstrap {
               DarwinNotificationAction.plain('snooze', 'Snooze'),
             ],
           ),
+          DarwinNotificationCategory(
+            'alarm_actions',
+            actions: <DarwinNotificationAction>[
+              DarwinNotificationAction.plain(
+                'open_alarm',
+                'Open Alarm',
+                options: <DarwinNotificationActionOption>{
+                  DarwinNotificationActionOption.foreground,
+                },
+              ),
+              DarwinNotificationAction.plain('snooze', 'Snooze'),
+              DarwinNotificationAction.plain(
+                'complete',
+                'Stop',
+                options: <DarwinNotificationActionOption>{
+                  DarwinNotificationActionOption.destructive,
+                },
+              ),
+            ],
+          ),
         ],
       );
       const initializationSettingsWindows = WindowsInitializationSettings(
@@ -226,7 +246,8 @@ class NotificationBootstrap {
     final parsed = parseNotificationResponse(response);
     if (parsed.reminderId.isEmpty) return;
 
-    if (parsed.actionId == null && parsed.type == 'alarm') {
+    if ((parsed.actionId == null || parsed.actionId == 'open_alarm') &&
+        parsed.type == 'alarm') {
       unawaited(bringWindowsAppToFront());
       if (rootNavigatorKey.currentContext == null) {
         pendingNavigation = PendingNotificationNavigation(
@@ -276,7 +297,7 @@ class NotificationBootstrap {
     final parsed = parseNotificationResponse(response);
     if (parsed.reminderId.isEmpty) return;
 
-    if (parsed.actionId != null) {
+    if (parsed.actionId != null && parsed.actionId != 'open_alarm') {
       pendingAction = PendingNotificationAction(
         actionId: parsed.actionId,
         reminderId: parsed.reminderId,

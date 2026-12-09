@@ -204,44 +204,61 @@ class _KetionCalloutComponentState extends State<KetionCalloutComponent>
     return Directionality(
       textDirection: widget.viewModel.textDirection,
       child: Container(
-        decoration: BoxDecoration(
-          color: _getBackgroundColor(context, widget.colorString),
-          border: Border(
-            left: BorderSide(color: borderColor, width: 4),
-            top: BorderSide(
-              color: isDark ? Colors.transparent : Colors.grey.shade200,
-            ),
-            right: BorderSide(
-              color: isDark ? Colors.transparent : Colors.grey.shade200,
-            ),
-            bottom: BorderSide(
-              color: isDark ? Colors.transparent : Colors.grey.shade200,
-            ),
-          ),
-        ),
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         margin: const EdgeInsets.symmetric(vertical: 4),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        child: Stack(
           children: [
-            Padding(
-              padding: const EdgeInsets.only(right: 12),
-              child: Text(widget.icon, style: const TextStyle(fontSize: 20)),
+            Positioned.fill(
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: _getBackgroundColor(context, widget.colorString),
+                    border: Border(
+                      left: BorderSide(color: borderColor, width: 4),
+                      top: BorderSide(
+                        color:
+                            isDark ? Colors.transparent : Colors.grey.shade200,
+                      ),
+                      right: BorderSide(
+                        color:
+                            isDark ? Colors.transparent : Colors.grey.shade200,
+                      ),
+                      bottom: BorderSide(
+                        color:
+                            isDark ? Colors.transparent : Colors.grey.shade200,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             ),
-            Expanded(
-              child: TextComponent(
-                key: _textKey,
-                text: widget.viewModel.text,
-                textDirection: widget.viewModel.textDirection,
-                textAlign: widget.viewModel.textAlignment,
-                maxLines: widget.viewModel.maxLines,
-                textStyleBuilder: widget.viewModel.textStyleBuilder,
-                inlineWidgetBuilders: widget.viewModel.inlineWidgetBuilders,
-                textSelection: widget.viewModel.selection,
-                selectionColor: widget.viewModel.selectionColor,
-                highlightWhenEmpty: widget.viewModel.highlightWhenEmpty,
-                underlines: widget.viewModel.createUnderlines(),
-                showDebugPaint: widget.showDebugPaint,
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(right: 12),
+                    child:
+                        Text(widget.icon, style: const TextStyle(fontSize: 20)),
+                  ),
+                  Expanded(
+                    child: TextComponent(
+                      key: _textKey,
+                      text: widget.viewModel.text,
+                      textDirection: widget.viewModel.textDirection,
+                      textAlign: widget.viewModel.textAlignment,
+                      maxLines: widget.viewModel.maxLines,
+                      textStyleBuilder: widget.viewModel.textStyleBuilder,
+                      inlineWidgetBuilders:
+                          widget.viewModel.inlineWidgetBuilders,
+                      textSelection: widget.viewModel.selection,
+                      selectionColor: widget.viewModel.selectionColor,
+                      highlightWhenEmpty: widget.viewModel.highlightWhenEmpty,
+                      underlines: widget.viewModel.createUnderlines(),
+                      showDebugPaint: widget.showDebugPaint,
+                    ),
+                  ),
+                ],
               ),
             ),
           ],

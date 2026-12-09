@@ -149,6 +149,7 @@ class _SuperEditorBlockDragWrapperState
           );
 
     return MouseRegion(
+      hitTestBehavior: HitTestBehavior.translucent,
       onEnter: (_) => setState(() => _isHovered = true),
       onExit: (_) => setState(() => _isHovered = false),
       child: DragTarget<BlockDragPayload>(

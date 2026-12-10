@@ -14,6 +14,8 @@
 	<string>Ketion accesses your photo library to attach images and videos to your notes.</string>
 	<key>NSAppleMusicUsageDescription</key>
 	<string>Ketion accesses your media library to attach audio files to your notes.</string>
+	<key>NSAlarmKitUsageDescription</key>
+	<string>Ketion uses alarms to alert you on time with prominent sound and snooze controls.</string>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>

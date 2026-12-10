@@ -13,6 +13,7 @@ import UserNotifications
     }
     if let controller = window?.rootViewController as? FlutterViewController {
       SceneDelegate.configureShareChannel(with: controller)
+      AlarmKitBridge.configureChannel(with: controller)
     }
 
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
@@ -25,6 +26,7 @@ import UserNotifications
   ) -> Bool {
     if let controller = window?.rootViewController as? FlutterViewController {
       SceneDelegate.configureShareChannel(with: controller)
+      AlarmKitBridge.configureChannel(with: controller)
     }
     SceneDelegate.processIncomingUrls([url])
     if SceneDelegate.shouldForwardUrlToFlutter(url) {

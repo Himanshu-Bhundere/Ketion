@@ -313,6 +313,7 @@ class SceneDelegate: FlutterSceneDelegate {
   private func setupShareChannelIfNeeded() {
     guard let controller = window?.rootViewController as? FlutterViewController else { return }
     Self.configureShareChannel(with: controller)
+    AlarmKitBridge.configureChannel(with: controller)
   }
 
   static func configureShareChannel(with controller: FlutterViewController) {

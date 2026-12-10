@@ -13,6 +13,7 @@ import 'package:ketion/core/router/routes.dart';
 import 'package:ketion/features/settings/presentation/providers/settings_providers.dart';
 import 'package:ketion/features/reminders/domain/models/reminder_kind.dart';
 import 'package:ketion/features/reminders/presentation/providers/reminder_providers.dart';
+import 'package:ketion/features/reminders/presentation/services/ios_alarmkit_service.dart';
 import 'package:ketion/core/bootstrap/notification_bootstrap.dart';
 import 'package:ketion/features/assistive_ball/presentation/widgets/root_assistive_ball_overlay.dart';
 import 'package:ketion/features/incoming_share/data/services/incoming_share_service.dart';
@@ -156,6 +157,30 @@ class _KetionAppState extends ConsumerState<KetionApp>
     }
   }
 
+  Future<void> _consumePendingAlarmKitActions() async {
+    final actions = await IosAlarmKitService.consumePendingActions();
+    for (final item in actions) {
+      if (item.action == 'dismiss') {
+        await ref.read(notificationActionDispatcherProvider).handleAction(
+              actionId: 'dismiss',
+              payload: item.reminderId,
+              occurrenceTime: item.occurrenceTime,
+            );
+      } else if (item.action == 'snooze') {
+        final repo = ref.read(reminderRepositoryProvider);
+        final reminder = await repo.getReminder(item.reminderId);
+        if (reminder != null && item.occurrenceTime != null) {
+          await repo.updateReminder(
+            reminder.copyWith(
+              snoozeUntil: item.occurrenceTime,
+              updatedAt: DateTime.now().toUtc(),
+            ),
+          );
+        }
+      }
+    }
+  }
+
   Future<void> _cleanupExpiredReminders() async {
     if (_isReminderCleanupRunning) return;
 
@@ -260,6 +285,8 @@ class _KetionAppState extends ConsumerState<KetionApp>
     Future.microtask(() async {
       ref.read(notificationActionDispatcherProvider);
 
+      await _consumePendingAlarmKitActions();
+
       await _restoreReminderSchedules();
 
       await _cleanupExpiredReminders();
@@ -299,6 +326,7 @@ class _KetionAppState extends ConsumerState<KetionApp>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      unawaited(_consumePendingAlarmKitActions());
       _cleanupExpiredReminders();
       unawaited(_checkForegroundAlarms());
 

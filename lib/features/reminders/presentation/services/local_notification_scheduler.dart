@@ -5,6 +5,7 @@ import 'package:ketion/features/reminders/domain/models/reminder_notification_co
 import 'package:ketion/features/reminders/presentation/services/reminder_scheduler.dart';
 import 'dart:convert';
 import 'package:ketion/features/reminders/domain/models/reminder_kind.dart';
+import 'package:ketion/features/reminders/presentation/services/ios_alarmkit_service.dart';
 import 'package:ketion/features/reminders/presentation/utils/reminder_display_formatter.dart';
 import 'package:timezone/timezone.dart' as tz;
 import 'package:ketion/core/bootstrap/notification_bootstrap.dart';
@@ -127,6 +128,17 @@ class LocalNotificationScheduler implements ReminderScheduler {
     );
 
     final isAlarm = reminder.kind == ReminderKind.alarm;
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS && isAlarm) {
+      await cancelReminder(reminder.id);
+      final scheduledWithAlarmKit = await IosAlarmKitService.scheduleAlarm(
+        reminder,
+        title: content?.title,
+      );
+      if (scheduledWithAlarmKit) {
+        return;
+      }
+    }
+
     final iOSDetails = DarwinNotificationDetails(
       categoryIdentifier: isAlarm ? 'alarm_actions' : 'reminder_actions',
       sound: isAlarm ? 'alarm.caf' : null,
@@ -284,6 +296,7 @@ class LocalNotificationScheduler implements ReminderScheduler {
 
   @override
   Future<void> cancelReminder(String id) async {
+    await IosAlarmKitService.cancelAlarm(id);
     await flutterLocalNotificationsPlugin.cancel(id: notificationIdFor(id));
     for (int i = 1; i <= _iosAlarmRepeatCount; i++) {
       await flutterLocalNotificationsPlugin.cancel(
@@ -294,6 +307,7 @@ class LocalNotificationScheduler implements ReminderScheduler {
 
   @override
   Future<void> cancelAllReminders() async {
+    await IosAlarmKitService.cancelAllAlarms();
     await flutterLocalNotificationsPlugin.cancelAll();
   }
 }

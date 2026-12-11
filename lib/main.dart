@@ -115,6 +115,7 @@ class _KetionAppState extends ConsumerState<KetionApp>
           .read(reminderRepositoryProvider)
           .watchAllActiveReminders()
           .first;
+      final syncState = await IosAlarmKitService.getSyncState();
       final now = DateTime.now();
 
       for (final reminder in reminders) {
@@ -135,6 +136,21 @@ class _KetionAppState extends ConsumerState<KetionApp>
 
         final diff = now.difference(fireTime);
         if (!diff.isNegative && diff < const Duration(minutes: 5)) {
+          final normalizedId = reminder.id.toLowerCase();
+          if (syncState != null &&
+              syncState.scheduledIds.contains(normalizedId) &&
+              !syncState.activeIds.contains(normalizedId)) {
+            _triggeredAlarmKeys.add(key);
+            await _applyAlarmKitAction(
+              PendingAlarmKitAction(
+                action: 'dismiss',
+                reminderId: reminder.id,
+                occurrenceTime: fireTime,
+              ),
+            );
+            continue;
+          }
+
           _triggeredAlarmKeys.add(key);
           final currentPath = appRouter
               .routerDelegate.currentConfiguration.lastOrNull?.matchedLocation;
@@ -157,28 +173,57 @@ class _KetionAppState extends ConsumerState<KetionApp>
     }
   }
 
+  Future<void> _applyAlarmKitAction(PendingAlarmKitAction item) async {
+    if (item.action == 'dismiss') {
+      final repo = ref.read(reminderRepositoryProvider);
+      final reminder = await repo.getReminder(item.reminderId);
+      if (reminder == null || reminder.deleted || reminder.completed) {
+        return;
+      }
+
+      final fireTime = (reminder.snoozeUntil != null &&
+              reminder.snoozeUntil!.isAfter(reminder.reminderTime))
+          ? reminder.snoozeUntil!
+          : reminder.reminderTime;
+      if (item.occurrenceTime == null &&
+          reminder.recurrenceRule != null &&
+          fireTime.isAfter(DateTime.now())) {
+        return;
+      }
+
+      _triggeredAlarmKeys.add(
+        '${reminder.id}_${fireTime.toUtc().millisecondsSinceEpoch}',
+      );
+      await ref.read(notificationActionDispatcherProvider).handleAction(
+            actionId: 'dismiss',
+            payload: item.reminderId,
+            occurrenceTime: item.occurrenceTime ?? fireTime,
+          );
+    } else if (item.action == 'snooze') {
+      final repo = ref.read(reminderRepositoryProvider);
+      final reminder = await repo.getReminder(item.reminderId);
+      if (reminder != null && item.occurrenceTime != null) {
+        await repo.updateReminder(
+          reminder.copyWith(
+            snoozeUntil: item.occurrenceTime,
+            updatedAt: DateTime.now().toUtc(),
+          ),
+        );
+      }
+    }
+  }
+
   Future<void> _consumePendingAlarmKitActions() async {
     final actions = await IosAlarmKitService.consumePendingActions();
     for (final item in actions) {
-      if (item.action == 'dismiss') {
-        await ref.read(notificationActionDispatcherProvider).handleAction(
-              actionId: 'dismiss',
-              payload: item.reminderId,
-              occurrenceTime: item.occurrenceTime,
-            );
-      } else if (item.action == 'snooze') {
-        final repo = ref.read(reminderRepositoryProvider);
-        final reminder = await repo.getReminder(item.reminderId);
-        if (reminder != null && item.occurrenceTime != null) {
-          await repo.updateReminder(
-            reminder.copyWith(
-              snoozeUntil: item.occurrenceTime,
-              updatedAt: DateTime.now().toUtc(),
-            ),
-          );
-        }
-      }
+      await _applyAlarmKitAction(item);
     }
+  }
+
+  Future<void> _syncOnResume() async {
+    await _consumePendingAlarmKitActions();
+    await _cleanupExpiredReminders();
+    await _checkForegroundAlarms();
   }
 
   Future<void> _cleanupExpiredReminders() async {
@@ -271,6 +316,11 @@ class _KetionAppState extends ConsumerState<KetionApp>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    IosAlarmKitService.setPendingActionsHandler(() {
+      if (mounted) {
+        unawaited(_consumePendingAlarmKitActions());
+      }
+    });
 
     _reminderCleanupTimer = Timer.periodic(
       const Duration(seconds: 15),
@@ -326,9 +376,7 @@ class _KetionAppState extends ConsumerState<KetionApp>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      unawaited(_consumePendingAlarmKitActions());
-      _cleanupExpiredReminders();
-      unawaited(_checkForegroundAlarms());
+      unawaited(_syncOnResume());
 
       final shareService = ref.read(incomingShareServiceProvider);
       unawaited(_consumePendingShares(shareService));
@@ -340,6 +388,7 @@ class _KetionAppState extends ConsumerState<KetionApp>
     _shareSubscription?.cancel();
     _reminderCleanupTimer?.cancel();
     _alarmWatchTimer?.cancel();
+    IosAlarmKitService.setPendingActionsHandler(null);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }

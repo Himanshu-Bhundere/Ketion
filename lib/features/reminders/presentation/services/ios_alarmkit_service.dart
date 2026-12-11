@@ -14,12 +14,57 @@ class PendingAlarmKitAction {
   });
 }
 
+class AlarmKitSyncState {
+  final Set<String> activeIds;
+  final Set<String> scheduledIds;
+
+  const AlarmKitSyncState({
+    required this.activeIds,
+    required this.scheduledIds,
+  });
+}
+
 class IosAlarmKitService {
   static const MethodChannel _channel =
       MethodChannel('com.ketion.app/alarmkit');
 
   static bool get _isIos =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
+
+  static void setPendingActionsHandler(VoidCallback? handler) {
+    if (!_isIos) return;
+    if (handler == null) {
+      _channel.setMethodCallHandler(null);
+      return;
+    }
+    _channel.setMethodCallHandler((call) async {
+      if (call.method == 'onPendingActionsAvailable') {
+        handler();
+      }
+    });
+  }
+
+  static Future<AlarmKitSyncState?> getSyncState() async {
+    if (!_isIos) return null;
+    try {
+      final raw =
+          await _channel.invokeMapMethod<String, dynamic>('getAlarmSyncState');
+      if (raw == null) return null;
+      final active = ((raw['activeIds'] as List<dynamic>?) ?? const [])
+          .whereType<String>()
+          .map((e) => e.toLowerCase())
+          .toSet();
+      final scheduled = ((raw['scheduledIds'] as List<dynamic>?) ?? const [])
+          .whereType<String>()
+          .map((e) => e.toLowerCase())
+          .toSet();
+      return AlarmKitSyncState(activeIds: active, scheduledIds: scheduled);
+    } on MissingPluginException {
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
 
   static Future<bool> isAvailable() async {
     if (!_isIos) return false;
@@ -81,13 +126,15 @@ class IosAlarmKitService {
       if (raw == null || raw.isEmpty) return const [];
       return raw
           .map((item) {
-            final id = item['id'] as String? ?? '';
+            final id = (item['id'] as String? ?? '').toLowerCase();
             final action = item['action'] as String? ?? '';
             final iso = item['occurrenceTime'] as String?;
             return PendingAlarmKitAction(
               action: action,
               reminderId: id,
-              occurrenceTime: iso != null ? DateTime.tryParse(iso) : null,
+              occurrenceTime: (iso != null && iso.isNotEmpty)
+                  ? DateTime.tryParse(iso)
+                  : null,
             );
           })
           .where((a) => a.reminderId.isNotEmpty && a.action.isNotEmpty)

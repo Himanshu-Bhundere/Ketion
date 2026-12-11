@@ -1,7 +1,10 @@
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:just_audio/just_audio.dart';
+import 'package:ketion/features/reminders/domain/entities/reminder.dart';
 import 'package:ketion/features/reminders/presentation/providers/reminder_providers.dart';
 import 'package:ketion/features/reminders/domain/usecases/resolve_reminder_usecase.dart';
 import 'package:go_router/go_router.dart';
@@ -22,12 +25,51 @@ class AlarmRingingPage extends ConsumerStatefulWidget {
 
 class _AlarmRingingPageState extends ConsumerState<AlarmRingingPage> {
   AudioPlayer? _audioPlayer;
+  StreamSubscription<List<ReminderEntity>>? _alarmSub;
+  bool _isClosing = false;
 
   @override
   void initState() {
     super.initState();
     _audioPlayer = AudioPlayer();
+    _watchExternalDismissal();
     _startAlarm();
+  }
+
+  void _watchExternalDismissal() {
+    _alarmSub = ref
+        .read(reminderRepositoryProvider)
+        .watchAllActiveReminders()
+        .listen((reminders) {
+      if (_isClosing || !mounted) return;
+      final match =
+          reminders.where((r) => r.id == widget.reminderId).firstOrNull;
+      if (match == null) {
+        unawaited(_closeFromExternalAction());
+        return;
+      }
+      if (widget.occurrenceTime != null) {
+        final effectiveFireTime = (match.snoozeUntil != null &&
+                match.snoozeUntil!.isAfter(match.reminderTime))
+            ? match.snoozeUntil!
+            : match.reminderTime;
+        if (!effectiveFireTime.isAtSameMomentAs(widget.occurrenceTime!)) {
+          unawaited(_closeFromExternalAction());
+        }
+      }
+    });
+  }
+
+  Future<void> _closeFromExternalAction() async {
+    if (_isClosing) return;
+    _isClosing = true;
+    await _audioPlayer?.stop();
+    if (!mounted) return;
+    if (context.canPop()) {
+      context.pop();
+    } else {
+      context.go('/');
+    }
   }
 
   Future<void> _startAlarm() async {
@@ -47,6 +89,7 @@ class _AlarmRingingPageState extends ConsumerState<AlarmRingingPage> {
 
   @override
   void dispose() {
+    _alarmSub?.cancel();
     final player = _audioPlayer;
     if (player != null) {
       player.stop();
@@ -56,6 +99,8 @@ class _AlarmRingingPageState extends ConsumerState<AlarmRingingPage> {
   }
 
   Future<void> _handleAction(ReminderResolutionAction action) async {
+    if (_isClosing) return;
+    _isClosing = true;
     await ref.read(resolveReminderUseCaseProvider).execute(
           reminderId: widget.reminderId,
           action: action,
@@ -135,6 +180,8 @@ class _AlarmRingingPageState extends ConsumerState<AlarmRingingPage> {
                       icon: const Icon(Icons.snooze),
                       color: Colors.orange,
                       onPressed: () async {
+                        if (_isClosing) return;
+                        _isClosing = true;
                         await ref.read(snoozeReminderUseCaseProvider).execute(
                               reminderId: widget.reminderId,
                               occurrenceTime: widget.occurrenceTime,

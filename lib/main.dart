@@ -20,6 +20,8 @@ import 'package:ketion/features/incoming_share/data/services/incoming_share_serv
 import 'package:ketion/features/incoming_share/domain/models/incoming_share_item.dart';
 import 'package:ketion/features/incoming_share/presentation/providers/incoming_share_provider.dart';
 import 'package:ketion/features/auth/presentation/providers/auth_providers.dart';
+import 'package:ketion/features/media/data/repositories/attachment_repository_impl.dart';
+import 'package:ketion/features/media/presentation/providers/attachment_provider.dart';
 import 'package:ketion/features/sync/presentation/providers/sync_providers.dart';
 
 Future<void> main() async {
@@ -361,6 +363,18 @@ class _KetionAppState extends ConsumerState<KetionApp>
 
       await _cleanupExpiredReminders();
 
+      // Remove orphaned physical files (e.g. deleted videos locked in a prior session
+      // or legacy unused `_thumb.jpg` duplicates).
+      if (!kIsWeb) {
+        try {
+          await ref
+              .read(attachmentRepositoryProvider)
+              .garbageCollectOrphanedFiles();
+        } catch (error) {
+          debugPrint('Attachment orphan cleanup failed: $error');
+        }
+      }
+
       // Handle pending cold-start notification action (e.g. Complete/Snooze)
       final pendingAction = NotificationBootstrap.pendingAction;
       if (pendingAction != null) {
@@ -440,6 +454,9 @@ class _KetionAppState extends ConsumerState<KetionApp>
           routerConfig: appRouter,
           builder: (context, child) {
             final isDragging = ref.watch(isDraggingFilesProvider);
+            final activeUploads = ref.watch(activeAttachmentUploadsProvider);
+            final currentUpload =
+                activeUploads.isNotEmpty ? activeUploads.values.first : null;
 
             return DropTarget(
               onDragEntered: (_) {
@@ -486,6 +503,90 @@ class _KetionAppState extends ConsumerState<KetionApp>
                   RootAssistiveBallOverlay(
                     child: child ?? const SizedBox.shrink(),
                   ),
+                  if (currentUpload != null)
+                    Positioned(
+                      left: 16,
+                      right: 16,
+                      bottom: 92,
+                      child: SafeArea(
+                        top: false,
+                        child: IgnorePointer(
+                          child: Center(
+                            child: ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 420),
+                              child: Material(
+                                elevation: 6,
+                                borderRadius: BorderRadius.circular(12),
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .surfaceContainerHighest,
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 14,
+                                    vertical: 10,
+                                  ),
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Row(
+                                        children: [
+                                          Icon(
+                                            Icons.cloud_upload_outlined,
+                                            size: 16,
+                                            color: Theme.of(context)
+                                                .colorScheme
+                                                .primary,
+                                          ),
+                                          const SizedBox(width: 8),
+                                          Expanded(
+                                            child: Text(
+                                              activeUploads.length > 1
+                                                  ? '${currentUpload.label} (${activeUploads.length} active)...'
+                                                  : '${currentUpload.label}...',
+                                              style: Theme.of(context)
+                                                  .textTheme
+                                                  .bodySmall
+                                                  ?.copyWith(
+                                                    fontWeight: FontWeight.w600,
+                                                  ),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                          ),
+                                          Text(
+                                            '${currentUpload.percentage}%',
+                                            style: Theme.of(context)
+                                                .textTheme
+                                                .bodySmall
+                                                ?.copyWith(
+                                                  fontWeight: FontWeight.bold,
+                                                  color: Theme.of(context)
+                                                      .colorScheme
+                                                      .primary,
+                                                ),
+                                          ),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 6),
+                                      LinearProgressIndicator(
+                                        value: currentUpload.progress > 0
+                                            ? currentUpload.progress
+                                                .clamp(0.0, 1.0)
+                                            : null,
+                                        minHeight: 4,
+                                        borderRadius: BorderRadius.circular(2),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
                   if (isDragging)
                     Positioned.fill(
                       child: IgnorePointer(

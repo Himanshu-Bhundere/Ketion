@@ -17,3 +17,22 @@ final attachmentPathProvider =
 /// Tracks real-time upload progress (0.0 to 1.0) for active attachments.
 final attachmentUploadProgressProvider =
     StateProvider.family<double?, String>((ref, id) => null);
+
+class ActiveAttachmentUpload {
+  final String id;
+  final String label;
+  final double progress;
+
+  const ActiveAttachmentUpload({
+    required this.id,
+    required this.label,
+    required this.progress,
+  });
+
+  int get percentage => (progress.clamp(0.0, 1.0) * 100).round();
+}
+
+/// Tracks active attachment uploads globally so a progress banner stays visible
+/// regardless of which screen or note section the user is viewing.
+final activeAttachmentUploadsProvider =
+    StateProvider<Map<String, ActiveAttachmentUpload>>((ref) => const {});

@@ -115,6 +115,30 @@ final syncNowUseCaseProvider = Provider<SyncNowUseCase>((ref) {
     onProgressChanged: (id, progress) {
       ref.read(attachmentUploadProgressProvider(id).notifier).state = progress;
     },
+    onBatchFileProgress: (id, label, progress, done, total) {
+      final current = Map<String, ActiveAttachmentUpload>.from(
+        ref.read(activeAttachmentUploadsProvider),
+      );
+      if (progress == null) {
+        current.remove(id);
+      } else {
+        current[id] = ActiveAttachmentUpload(
+          id: id,
+          label: label,
+          progress: progress,
+        );
+      }
+      ref.read(activeAttachmentUploadsProvider.notifier).state = current;
+
+      if (progress != null && total > 0) {
+        final combined = (done + progress.clamp(0.0, 1.0)) / total;
+        final pct = (progress.clamp(0.0, 1.0) * 100).round();
+        ref.read(syncProgressProvider.notifier).state = SyncProgressSnapshot(
+          progress: 0.85 + (0.12 * combined.clamp(0.0, 1.0)),
+          message: '$label (${done + 1}/$total) • $pct%',
+        );
+      }
+    },
     onStatusChanged: (id) {
       ref.invalidate(attachmentProvider(id));
     },
@@ -135,6 +159,7 @@ final syncNowUseCaseProvider = Provider<SyncNowUseCase>((ref) {
         message: message,
       );
     },
+    onCleanupOrphans: () => attachmentRepo.garbageCollectOrphanedFiles(),
   );
 });
 

@@ -201,6 +201,9 @@ class GoogleDriveSyncProvider implements SyncProvider {
 
       final fileLength = await file.length();
       int bytesSent = 0;
+      double lastProgress = -1.0;
+      DateTime lastProgressEmit = DateTime.fromMillisecondsSinceEpoch(0);
+      onProgress?.call(0.0);
 
       Stream<List<int>> progressStream() async* {
         await for (final chunk in file.openRead()) {
@@ -213,9 +216,15 @@ class GoogleDriveSyncProvider implements SyncProvider {
           bytesSent += chunk.length;
 
           if (fileLength > 0) {
-            onProgress?.call(
-              (bytesSent / fileLength).clamp(0.0, 1.0),
-            );
+            final progress = (bytesSent / fileLength).clamp(0.0, 1.0);
+            final now = DateTime.now();
+            if (progress == 1.0 ||
+                progress - lastProgress >= 0.01 ||
+                now.difference(lastProgressEmit).inMilliseconds >= 100) {
+              lastProgress = progress;
+              lastProgressEmit = now;
+              onProgress?.call(progress);
+            }
           }
         }
       }

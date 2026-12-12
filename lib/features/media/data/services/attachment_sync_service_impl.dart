@@ -22,7 +22,11 @@ class AttachmentSyncServiceImpl implements AttachmentSyncService {
   final void Function(String id, double? progress)? _onProgressChanged;
   final void Function(String id)? _onStatusChanged;
   final void Function(int done, int total)? _onBatchProgress;
+  final void Function(String id, String label, double? progress, int done, int total)?
+      _onBatchFileProgress;
   bool lastSyncUploadedAny = false;
+  int _batchDone = 0;
+  int _batchTotal = 0;
 
   AttachmentSyncServiceImpl(
     this._repository,
@@ -31,9 +35,12 @@ class AttachmentSyncServiceImpl implements AttachmentSyncService {
     void Function(String id, double? progress)? onProgressChanged,
     void Function(String id)? onStatusChanged,
     void Function(int done, int total)? onBatchProgress,
+    void Function(String id, String label, double? progress, int done, int total)?
+        onBatchFileProgress,
   })  : _onProgressChanged = onProgressChanged,
         _onStatusChanged = onStatusChanged,
-        _onBatchProgress = onBatchProgress;
+        _onBatchProgress = onBatchProgress,
+        _onBatchFileProgress = onBatchFileProgress;
 
   void setProgressListener(String attachmentId, void Function(double progress) listener) {
     _progressListeners[attachmentId] = listener;
@@ -50,9 +57,11 @@ class AttachmentSyncServiceImpl implements AttachmentSyncService {
     }
 
     final id = attachment.id;
+    final label = _uploadLabelForMime(attachment.mimeType);
     _cancelledIds.remove(id);
 
     _onProgressChanged?.call(id, 0);
+    _onBatchFileProgress?.call(id, label, 0, _batchDone, _batchTotal);
 
     await _repository.updateAttachmentSyncStatus(
       id,
@@ -71,6 +80,13 @@ class AttachmentSyncServiceImpl implements AttachmentSyncService {
         onProgress: (progress) {
           _progressListeners[id]?.call(progress);
           _onProgressChanged?.call(id, progress);
+          _onBatchFileProgress?.call(
+            id,
+            label,
+            progress,
+            _batchDone,
+            _batchTotal,
+          );
         },
         isCancelled: () => _cancelledIds.contains(id),
       );
@@ -113,8 +129,18 @@ class AttachmentSyncServiceImpl implements AttachmentSyncService {
     } finally {
       _cancelledIds.remove(id);
       _onProgressChanged?.call(id, null);
+      _onBatchFileProgress?.call(id, label, null, _batchDone, _batchTotal);
       _onStatusChanged?.call(id);
     }
+  }
+
+  String _uploadLabelForMime(String mimeType) {
+    final lower = mimeType.toLowerCase();
+    if (lower.startsWith('video/')) return 'Uploading video';
+    if (lower.startsWith('image/')) return 'Uploading image';
+    if (lower.startsWith('audio/')) return 'Uploading audio';
+    if (lower == 'application/pdf') return 'Uploading PDF';
+    return 'Uploading file';
   }
 
   String _extensionForMimeType(String mimeType) {
@@ -182,10 +208,10 @@ class AttachmentSyncServiceImpl implements AttachmentSyncService {
           path: tempFile.path,
         );
 
-        // Save exact downloaded bytes without re-compression so SHA-256 matches.
+        // Save exact downloaded bytes without re-compression or duplicate thumbnails so SHA-256 matches.
         final saveResult = await _storageService.saveAttachment(
           platformFile,
-          generateThumbnail: attachment.mimeType.startsWith('image/'),
+          generateThumbnail: false,
           compressImage: false,
         );
         final localPath = saveResult.$1;
@@ -248,31 +274,40 @@ class AttachmentSyncServiceImpl implements AttachmentSyncService {
     final pendingDownloads = await _repository.getPendingDownloads();
     final total = pendingUploads.length + pendingDownloads.length;
     var done = 0;
+    _batchDone = 0;
+    _batchTotal = total;
 
     if (total > 0) {
       _onBatchProgress?.call(0, total);
     }
 
-    for (final attachment in pendingUploads) {
-      try {
-        await uploadAttachment(attachment);
-      } catch (e) {
-        // Log or handle individual upload failure, continue with others
-      } finally {
-        done++;
-        _onBatchProgress?.call(done, total);
+    try {
+      for (final attachment in pendingUploads) {
+        try {
+          await uploadAttachment(attachment);
+        } catch (e) {
+          // Log or handle individual upload failure, continue with others
+        } finally {
+          done++;
+          _batchDone = done;
+          _onBatchProgress?.call(done, total);
+        }
       }
-    }
 
-    for (final attachment in pendingDownloads) {
-      try {
-        await downloadAttachment(attachment);
-      } catch (e) {
-        // Log or handle individual download failure, continue with others
-      } finally {
-        done++;
-        _onBatchProgress?.call(done, total);
+      for (final attachment in pendingDownloads) {
+        try {
+          await downloadAttachment(attachment);
+        } catch (e) {
+          // Log or handle individual download failure, continue with others
+        } finally {
+          done++;
+          _batchDone = done;
+          _onBatchProgress?.call(done, total);
+        }
       }
+    } finally {
+      _batchDone = 0;
+      _batchTotal = 0;
     }
   }
 }
@@ -288,6 +323,21 @@ final attachmentSyncServiceProvider = Provider<AttachmentSyncService>((ref) {
     storageService,
     onProgressChanged: (id, progress) {
       ref.read(attachmentUploadProgressProvider(id).notifier).state = progress;
+    },
+    onBatchFileProgress: (id, label, progress, done, total) {
+      final current = Map<String, ActiveAttachmentUpload>.from(
+        ref.read(activeAttachmentUploadsProvider),
+      );
+      if (progress == null) {
+        current.remove(id);
+      } else {
+        current[id] = ActiveAttachmentUpload(
+          id: id,
+          label: label,
+          progress: progress,
+        );
+      }
+      ref.read(activeAttachmentUploadsProvider.notifier).state = current;
     },
     onStatusChanged: (id) {
       ref.invalidate(attachmentProvider(id));

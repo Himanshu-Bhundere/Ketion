@@ -27,17 +27,21 @@ class AttachmentRepositoryImpl implements AttachmentRepository {
     required String blockId,
     required PlatformFile sourceFile,
     required String mimeType,
+    void Function(double progress, String stage)? onProgress,
   }) async {
     final fileSize = sourceFile.size;
 
-    // Save to storage service (will deduplicate automatically if exists)
+    // Save to storage service (will deduplicate automatically if exists).
+    // Do not generate unused duplicate `_thumb.jpg` copies inside Attachments/.
     final mediaResult = await _storageService.saveAttachment(
       sourceFile,
-      generateThumbnail: mimeType.startsWith('image/'),
+      generateThumbnail: false,
+      onProgress: onProgress,
     );
     final localPath = mediaResult.$1;
     final thumbnailPath = mediaResult.$2;
     final sha256 = mediaResult.$3;
+    final effectiveMimeType = mediaResult.mimeType ?? mimeType;
     final originalFileSize = mediaResult.originalFileSize ?? fileSize;
     final compressedFileSize = mediaResult.compressedFileSize;
     final effectiveFileSize = compressedFileSize ??
@@ -50,7 +54,7 @@ class AttachmentRepositoryImpl implements AttachmentRepository {
       id: id,
       blockId: blockId,
       localPath: localPath,
-      mimeType: mimeType,
+      mimeType: effectiveMimeType,
       checksumSha256: sha256,
       fileSize: effectiveFileSize,
       originalFileSize: originalFileSize,
@@ -71,7 +75,7 @@ class AttachmentRepositoryImpl implements AttachmentRepository {
               id: id,
               blockId: blockId,
               localPath: Value(localPath),
-              mimeType: mimeType,
+              mimeType: effectiveMimeType,
               checksumSha256: Value(sha256),
               fileSize: effectiveFileSize,
               originalFileSize: Value(originalFileSize),
@@ -129,9 +133,11 @@ class AttachmentRepositoryImpl implements AttachmentRepository {
 
   @override
   Future<void> deleteAttachment(String id) async {
+    Attachment? deletedAttachment;
     await _db.transaction(() async {
       final attachment = await getAttachment(id);
       if (attachment == null) return;
+      deletedAttachment = attachment;
 
       final newVersion = attachment.version + 1;
       final now = DateTime.now().toUtc();
@@ -171,9 +177,29 @@ class AttachmentRepositoryImpl implements AttachmentRepository {
       }
     });
 
-    // Note: We don't delete the physical file yet because other blocks might reference
-    // the same file (deduplication via SHA-256). A separate garbage collection
-    // routine will handle orphaned files based on reference counting.
+    // Delete physical files immediately when no other non-deleted attachment
+    // references the same content-addressed path (preserving SHA-256 deduplication).
+    final removed = deletedAttachment;
+    if (removed == null) return;
+
+    await _deleteIfUnreferenced(removed.localPath);
+    await _deleteIfUnreferenced(removed.thumbnailPath);
+  }
+
+  Future<void> _deleteIfUnreferenced(String? relativePath) async {
+    if (relativePath == null || relativePath.isEmpty) return;
+    final normalizedTarget = relativePath.replaceAll('\\', '/');
+    final activeRows = await (_db.select(_db.attachments)
+          ..where((t) => t.deleted.equals(false)))
+        .get();
+    final stillReferenced = activeRows.any(
+      (row) =>
+          row.localPath?.replaceAll('\\', '/') == normalizedTarget ||
+          row.thumbnailPath?.replaceAll('\\', '/') == normalizedTarget,
+    );
+    if (!stillReferenced) {
+      await _storageService.deleteFile(normalizedTarget);
+    }
   }
 
   @override
@@ -194,9 +220,6 @@ class AttachmentRepositoryImpl implements AttachmentRepository {
     for (final row in rows) {
       if (row.localPath != null) {
         validPaths.add(row.localPath!.replaceAll('\\', '/'));
-      }
-      if (row.thumbnailPath != null) {
-        validPaths.add(row.thumbnailPath!.replaceAll('\\', '/'));
       }
     }
 
@@ -269,10 +292,7 @@ class AttachmentRepositoryImpl implements AttachmentRepository {
             (t) =>
                 t.deleted.equals(false) &
                 t.localPath.isNotNull() &
-                (t.uploadStatus.equals(AttachmentUploadStatus.pending.value) |
-                    t.uploadStatus.equals(AttachmentUploadStatus.failed.value) |
-                    t.uploadStatus
-                        .equals(AttachmentUploadStatus.uploading.value)),
+                t.uploadStatus.lower().isIn(['pending', 'failed', 'uploading']),
           ))
         .get();
     return rows.map(_mapRowToEntity).toList();

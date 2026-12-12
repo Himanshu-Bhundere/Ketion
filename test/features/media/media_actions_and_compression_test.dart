@@ -124,21 +124,31 @@ void main() {
 
       expect(attachment.originalFileSize, rawJpg.length);
       expect(attachment.compressedFileSize, isNotNull);
+      expect(
+        attachment.thumbnailPath,
+        isNull,
+        reason: 'Unused duplicate thumbnail copies must not be generated',
+      );
       expect(attachment.deleted, isFalse);
 
-      // Feature 3: Soft delete attachment
+      // Verify only a single physical file exists for the image (no _thumb.jpg duplicate)
+      final absolutePath = await repository.resolveAttachmentPath(attachment);
+      final attachmentDir = io.File(absolutePath).parent;
+      final filesBeforeDelete = attachmentDir.listSync().whereType<io.File>().toList();
+      expect(filesBeforeDelete.length, 1);
+
+      // Feature 3: Soft delete attachment and immediately remove unreferenced local file
       await repository.deleteAttachment(attachment.id);
 
       final fetched = await repository.getAttachment(attachment.id);
       expect(fetched, isNull, reason: 'getAttachment filters out soft-deleted items');
 
-      // Verify row in DB is marked deleted: true
+      // Verify row in DB is marked deleted: true (sync tombstone preserved)
       final rawRow = await (db.select(db.attachments)..where((t) => t.id.equals(attachment.id))).getSingle();
       expect(rawRow.deleted, isTrue);
 
-      // Verify physical file was NOT deleted (preserved for SHA-256 deduplication!)
-      final absolutePath = await repository.resolveAttachmentPath(attachment);
-      expect(await io.File(absolutePath).exists(), isTrue);
+      // Verify orphaned physical file WAS deleted since no other active reference exists
+      expect(await io.File(absolutePath).exists(), isFalse);
     });
   });
 

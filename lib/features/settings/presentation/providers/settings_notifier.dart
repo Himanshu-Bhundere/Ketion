@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:ketion/core/services/background_sync_scheduler_factory.dart';
+import '../../../media/data/repositories/attachment_repository_impl.dart';
 import '../../domain/models/app_settings_model.dart';
 import 'settings_providers.dart';
 import 'package:path_provider/path_provider.dart';
@@ -132,6 +133,10 @@ class SettingsNotifier extends AsyncNotifier<AppSettingsModel> {
     } catch (e) {
       // Ignore cache clearing errors
     }
+
+    try {
+      await ref.read(attachmentRepositoryProvider).garbageCollectOrphanedFiles();
+    } catch (_) {}
 
     final updated = current.copyWith(lastCleanup: DateTime.now());
     state = AsyncData(updated);

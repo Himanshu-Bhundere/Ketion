@@ -9,6 +9,7 @@ abstract class AttachmentRepository {
     required String blockId,
     required PlatformFile sourceFile,
     required String mimeType,
+    void Function(double progress, String stage)? onProgress,
   });
 
   /// Retrieves an attachment by its ID.

@@ -44,6 +44,7 @@ class FakeAttachmentRepository implements AttachmentRepository {
     required String blockId,
     required PlatformFile sourceFile,
     required String mimeType,
+    void Function(double progress, String stage)? onProgress,
   }) {
     throw UnimplementedError();
   }

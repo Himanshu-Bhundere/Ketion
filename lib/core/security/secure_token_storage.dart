@@ -1,14 +1,51 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:google_sign_in/google_sign_in.dart';
+import 'package:ketion/core/config/env_config.dart';
 import 'package:ketion/core/utils/result.dart';
 import 'package:ketion/core/errors/failures.dart';
+import 'ios_install_marker_stub.dart'
+    if (dart.library.io) 'ios_install_marker_io.dart';
 
 class SecureTokenStorage {
   static const _storage = FlutterSecureStorage();
+  static const _installMarkerFileName = '.ketion_install_initialized';
 
   static const _keyAccessToken = 'google_access_token';
   static const _keyRefreshToken = 'google_refresh_token';
   static const _keyExpiry = 'google_token_expiry';
   static const _keyAccountEmail = 'google_account_email';
+
+  /// On iOS, Keychain entries (used by both `flutter_secure_storage` and
+  /// `google_sign_in`) survive uninstall + reinstall/sideload, while the app
+  /// sandbox directories are wiped. Detect a fresh install and clear stale
+  /// credentials without signing out existing in-place upgrades.
+  Future<void> clearStaleAuthOnFreshIosInstall() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.iOS) return;
+
+    final hasExistingInstallData = await hasInstallMarkerOrExistingDatabase(
+      _installMarkerFileName,
+    );
+
+    if (!hasExistingInstallData) {
+      await clearTokens();
+      try {
+        final googleSignIn = GoogleSignIn(
+          clientId: EnvConfig.googleIosClientId.isNotEmpty
+              ? EnvConfig.googleIosClientId
+              : null,
+          serverClientId: EnvConfig.googleServerClientId.isNotEmpty
+              ? EnvConfig.googleServerClientId
+              : null,
+        );
+        await googleSignIn.signOut();
+      } catch (e) {
+        debugPrint('Failed to clear stale GoogleSignIn session on iOS: $e');
+      }
+    }
+
+    await writeInstallMarker(_installMarkerFileName);
+  }
 
   Future<Result<void>> saveTokens({
     required String accessToken,

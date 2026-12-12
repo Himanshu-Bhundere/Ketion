@@ -5,6 +5,7 @@ import 'package:ketion/features/blocks/domain/entities/block.dart'
     as domain_block;
 import 'package:ketion/features/media/domain/entities/attachment.dart'
     as domain_attachment;
+import 'package:ketion/features/media/domain/entities/attachment_upload_status.dart';
 import 'package:ketion/features/pages/data/models/page_mapper.dart';
 import 'package:ketion/features/blocks/data/models/block_mapper.dart';
 import 'package:ketion/features/media/data/models/attachment_mapper.dart';
@@ -104,12 +105,17 @@ class SyncEntityApplier {
         if (existing != null) {
           normalized['localPath'] = existing.localPath;
           normalized['thumbnailPath'] = existing.thumbnailPath;
-          normalized['uploadStatus'] = existing.uploadStatus;
+          normalized['uploadStatus'] =
+              AttachmentUploadStatus.normalizeForJson(existing.uploadStatus);
           normalized['isPinnedOffline'] = existing.isPinnedOffline;
         } else if (normalized['driveFileId'] != null) {
           // Remote attachment already uploaded to Drive; mark uploaded so
           // this device downloads it instead of attempting to re-upload.
-          normalized['uploadStatus'] = 'Uploaded';
+          normalized['uploadStatus'] = AttachmentUploadStatus.uploaded.name;
+        } else if (normalized.containsKey('uploadStatus')) {
+          normalized['uploadStatus'] = AttachmentUploadStatus.normalizeForJson(
+            normalized['uploadStatus'] as String?,
+          );
         }
         final attachment = domain_attachment.Attachment.fromJson(normalized);
         await _db

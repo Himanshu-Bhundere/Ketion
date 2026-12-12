@@ -1027,5 +1027,103 @@ void main() {
       expect(res.isSuccess, isTrue);
       expect(syncProvider.pushBatchCallCount, 0);
     });
+
+    test(
+        'Applies remote attachments without crashing on capitalized Pending/Uploaded status',
+        () async {
+      final now = DateTime.now().toUtc();
+      await database.into(database.pages).insert(
+            PagesCompanion.insert(
+              id: 'att-page-1',
+              title: const Value('Media Page'),
+              version: const Value(1),
+              createdAt: now,
+              updatedAt: now,
+            ),
+          );
+      await database.into(database.blocks).insert(
+            BlocksCompanion.insert(
+              id: 'att-block-1',
+              pageId: 'att-page-1',
+              type: 'image',
+              position: 0.0,
+              data: '{"runtimeType":"image","attachmentId":"att-existing"}',
+              version: const Value(1),
+              createdAt: now,
+              updatedAt: now,
+            ),
+          );
+      await database.into(database.attachments).insert(
+            AttachmentsCompanion.insert(
+              id: 'att-existing',
+              blockId: 'att-block-1',
+              mimeType: 'image/jpeg',
+              fileSize: 512,
+              uploadStatus: const Value('Pending'),
+              version: const Value(1),
+              createdAt: Value(now),
+              updatedAt: Value(now),
+            ),
+          );
+
+      syncProvider.useSeparateHistorical = true;
+      syncProvider.historicalChanges = [
+        {
+          'batchId': 'batch-att-case',
+          'deviceId': 'windows-device',
+          'table': 'attachments',
+          'id': 'att-existing',
+          'operation': 'update',
+          'version': 2,
+          'updatedAt': now.toIso8601String(),
+          'payload': {
+            'id': 'att-existing',
+            'blockId': 'att-block-1',
+            'driveFileId': 'drive-existing-123',
+            'mimeType': 'image/jpeg',
+            'fileSize': 512,
+            'uploadStatus': 'Pending',
+            'version': 2,
+            'createdAt': now.toIso8601String(),
+            'updatedAt': now.toIso8601String(),
+          },
+        },
+        {
+          'batchId': 'batch-att-case',
+          'deviceId': 'windows-device',
+          'table': 'attachments',
+          'id': 'att-remote-new',
+          'operation': 'create',
+          'version': 1,
+          'updatedAt': now.toIso8601String(),
+          'payload': {
+            'id': 'att-remote-new',
+            'blockId': 'att-block-1',
+            'driveFileId': 'drive-new-456',
+            'mimeType': 'image/jpeg',
+            'fileSize': 1024,
+            'uploadStatus': 'Pending',
+            'version': 1,
+            'createdAt': now.toIso8601String(),
+            'updatedAt': now.toIso8601String(),
+          },
+        },
+      ];
+      syncProvider.returnChanges = [];
+
+      final res = await syncEngine.syncNow();
+      expect(res.isSuccess, isTrue, reason: res.isError ? (res as Error).failure.message : '');
+
+      final updated = await (database.select(database.attachments)
+            ..where((t) => t.id.equals('att-existing')))
+          .getSingle();
+      expect(updated.driveFileId, 'drive-existing-123');
+
+      final remoteNew = await (database.select(database.attachments)
+            ..where((t) => t.id.equals('att-remote-new')))
+          .getSingle();
+      expect(remoteNew.driveFileId, 'drive-new-456');
+      expect(remoteNew.uploadStatus.toLowerCase(), 'uploaded');
+    });
   });
 }

@@ -28,7 +28,7 @@ class AttachmentCacheManager {
           ..where((t) => t.isPinnedOffline.equals(false))
           ..where((t) => t.localPath.isNotNull())
           ..where(
-            (t) => t.uploadStatus.equals('uploaded'),
+            (t) => t.uploadStatus.lower().equals('uploaded'),
           ) // Only evict if backed up
           ..where((t) => t.deleted.equals(false))
           // Order by oldest first

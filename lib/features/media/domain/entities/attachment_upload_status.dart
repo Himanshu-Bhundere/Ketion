@@ -10,9 +10,20 @@ enum AttachmentUploadStatus {
   const AttachmentUploadStatus(this.value);
 
   static AttachmentUploadStatus fromString(String val) {
+    final normalized = val.trim().toLowerCase();
     return AttachmentUploadStatus.values.firstWhere(
-      (e) => e.value == val,
+      (e) =>
+          e.value.toLowerCase() == normalized ||
+          e.name.toLowerCase() == normalized,
       orElse: () => AttachmentUploadStatus.pending,
     );
+  }
+
+  /// Returns the lowercase JSON enum value expected by `Attachment.fromJson`.
+  static String normalizeForJson(String? val) {
+    if (val == null || val.trim().isEmpty) {
+      return AttachmentUploadStatus.pending.name;
+    }
+    return fromString(val).name;
   }
 }

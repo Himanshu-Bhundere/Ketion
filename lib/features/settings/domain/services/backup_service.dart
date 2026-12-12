@@ -60,7 +60,14 @@ class BackupService {
   bool get _isWindows =>
       _isWindowsOverride ?? (!kIsWeb && io.Platform.isWindows);
 
-  Future<bool> exportBackup() async {
+  Future<bool> exportBackup({
+    void Function(double progress, String stage)? onProgress,
+    Future<T> Function<T>(
+      String title,
+      Future<T> Function(void Function(double progress, String stage) report)
+          task,
+    )? runWithProgress,
+  }) async {
     if (kIsWeb) {
       throw UnsupportedError('Backup export is not supported on the web');
     }
@@ -90,10 +97,25 @@ class BackupService {
       }
 
       try {
-        await exportBackupToPath(tempZipPath);
-        final targetFile = io.File(targetPath);
-        await targetFile.parent.create(recursive: true);
-        await io.File(tempZipPath).copy(targetFile.path);
+        Future<void> doExport(
+          void Function(double progress, String stage)? report,
+        ) async {
+          await exportBackupToPath(tempZipPath, onProgress: report);
+          report?.call(0.95, 'Writing backup file...');
+          final targetFile = io.File(targetPath);
+          await targetFile.parent.create(recursive: true);
+          await io.File(tempZipPath).copy(targetFile.path);
+          report?.call(1.0, 'Backup saved');
+        }
+
+        if (runWithProgress != null) {
+          await runWithProgress(
+            'Exporting backup...',
+            (report) => doExport(report),
+          );
+        } else {
+          await doExport(onProgress);
+        }
         return true;
       } finally {
         final tempZip = io.File(tempZipPath);
@@ -103,7 +125,14 @@ class BackupService {
       }
     }
 
-    await exportBackupToPath(tempZipPath);
+    if (runWithProgress != null) {
+      await runWithProgress(
+        'Exporting backup...',
+        (report) => exportBackupToPath(tempZipPath, onProgress: report),
+      );
+    } else {
+      await exportBackupToPath(tempZipPath, onProgress: onProgress);
+    }
     await SharePlus.instance.share(
       ShareParams(
         files: [XFile(tempZipPath, mimeType: 'application/zip')],
@@ -113,7 +142,11 @@ class BackupService {
     return true;
   }
 
-  Future<void> exportBackupToPath(String zipPath) async {
+  Future<void> exportBackupToPath(
+    String zipPath, {
+    void Function(double progress, String stage)? onProgress,
+  }) async {
+    onProgress?.call(0.05, 'Preparing database snapshot...');
     final dbDir = await _databaseDirectoryResolver();
     final documentsDir = await _documentsDirectoryResolver();
     final tempDir = await _temporaryDirectoryResolver();
@@ -182,9 +215,11 @@ class BackupService {
       encoder.create(zipPath);
 
       var entryCount = 0;
+      onProgress?.call(0.25, 'Adding database to archive...');
       await encoder.addFile(snapshotFile, databaseFileName);
       entryCount++;
 
+      onProgress?.call(0.45, 'Archiving local files...');
       final storageDir = io.Directory(
         p.join(documentsDir.path, storageDirectoryName),
       );
@@ -194,6 +229,7 @@ class BackupService {
         storageDirectoryName,
       );
 
+      onProgress?.call(0.70, 'Archiving attachments...');
       final legacyAttachmentsDir = io.Directory(
         p.join(documentsDir.path, legacyAttachmentsDirectoryName),
       );
@@ -203,6 +239,7 @@ class BackupService {
         legacyAttachmentsDirectoryName,
       );
 
+      onProgress?.call(0.90, 'Finalizing backup archive...');
       await encoder.close();
 
       if (entryCount == 0 ||
@@ -210,6 +247,7 @@ class BackupService {
           await zipFile.length() <= 22) {
         throw StateError('Generated backup archive is empty');
       }
+      onProgress?.call(0.95, 'Backup archive ready');
     } finally {
       if (deleteSnapshotAfterExport && snapshotFile != null) {
         if (await snapshotFile.exists()) {
@@ -219,7 +257,14 @@ class BackupService {
     }
   }
 
-  Future<bool> restoreBackup() async {
+  Future<bool> restoreBackup({
+    void Function(double progress, String stage)? onProgress,
+    Future<T> Function<T>(
+      String title,
+      Future<T> Function(void Function(double progress, String stage) report)
+          task,
+    )? runWithProgress,
+  }) async {
     if (kIsWeb) {
       throw UnsupportedError('Backup restore is not supported on the web');
     }
@@ -235,11 +280,23 @@ class BackupService {
       return false;
     }
 
-    await restoreFromZipFile(io.File(result.files.single.path!));
+    final zipFile = io.File(result.files.single.path!);
+    if (runWithProgress != null) {
+      await runWithProgress(
+        'Restoring backup...',
+        (report) => restoreFromZipFile(zipFile, onProgress: report),
+      );
+    } else {
+      await restoreFromZipFile(zipFile, onProgress: onProgress);
+    }
     return true;
   }
 
-  Future<void> restoreFromZipFile(io.File zipFile) async {
+  Future<void> restoreFromZipFile(
+    io.File zipFile, {
+    void Function(double progress, String stage)? onProgress,
+  }) async {
+    onProgress?.call(0.05, 'Reading backup archive...');
     if (!await zipFile.exists()) {
       throw ArgumentError.value(
         zipFile.path,
@@ -253,6 +310,7 @@ class BackupService {
       throw const FormatException('Invalid backup file: archive is empty');
     }
 
+    onProgress?.call(0.25, 'Extracting archive...');
     final Archive archive;
     try {
       archive = ZipDecoder().decodeBytes(bytes);
@@ -322,15 +380,23 @@ class BackupService {
       );
     }
 
+    onProgress?.call(0.50, 'Restoring database...');
     await dbDir.create(recursive: true);
     await _writeRestoredDatabase(dbDir, dbBytes);
 
-    for (final item in storageEntries) {
+    final totalEntries = storageEntries.length;
+    for (var i = 0; i < totalEntries; i++) {
+      final item = storageEntries[i];
+      onProgress?.call(
+        0.55 + (0.42 * ((i + 1) / (totalEntries > 0 ? totalEntries : 1))),
+        'Restoring files (${i + 1}/$totalEntries)...',
+      );
       final targetPath = _resolveSafeChildPath(item.$2, item.$3);
       final outFile = io.File(targetPath);
       await outFile.parent.create(recursive: true);
       await outFile.writeAsBytes(item.$1.content, flush: true);
     }
+    onProgress?.call(1.0, 'Restore complete');
   }
 
   Future<void> _writeRestoredDatabase(

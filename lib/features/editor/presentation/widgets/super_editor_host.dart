@@ -43,6 +43,7 @@ import '../table/ketion_table_component.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:uuid/uuid.dart';
 import '../../../media/data/repositories/attachment_repository_impl.dart';
+import '../../../media/presentation/widgets/media_progress_dialog.dart';
 import '../../../incoming_share/domain/models/incoming_share_item.dart';
 import '../../../incoming_share/presentation/providers/incoming_share_provider.dart';
 import 'depth_wrapping_component_builder.dart';
@@ -427,16 +428,32 @@ class SuperEditorHostState extends ConsumerState<SuperEditorHost> {
         filename: file.name,
         extension: file.extension,
       );
-      final attachment =
-          await ref.read(attachmentRepositoryProvider).saveAttachment(
-                pageId: widget.pageId,
-                blockId: newBlockId,
-                sourceFile: file,
-                mimeType: resolvedMime == 'application/octet-stream' &&
-                        file.extension != null
-                    ? '$mimePrefix/${file.extension}'
-                    : resolvedMime,
-              );
+      final effectiveMime = resolvedMime == 'application/octet-stream' &&
+              file.extension != null
+          ? '$mimePrefix/${file.extension}'
+          : resolvedMime;
+      final label = mimePrefix == 'image'
+          ? 'Saving image...'
+          : mimePrefix == 'video'
+              ? 'Saving video...'
+              : mimePrefix == 'audio'
+                  ? 'Saving audio...'
+                  : mimePrefix == 'application/pdf'
+                      ? 'Saving PDF...'
+                      : 'Saving file...';
+      final attachment = await MediaSaveProgressDialog.run(
+        context,
+        title: label,
+        initialMessage: 'Saving to local storage...',
+        task: (reportProgress) =>
+            ref.read(attachmentRepositoryProvider).saveAttachment(
+                  pageId: widget.pageId,
+                  blockId: newBlockId,
+                  sourceFile: file,
+                  mimeType: effectiveMime,
+                  onProgress: reportProgress,
+                ),
+      );
 
       if (mounted) {
         _replaceSlashWithNode(target, nodeBuilder(newNodeId, attachment.id));
@@ -527,15 +544,21 @@ class SuperEditorHostState extends ConsumerState<SuperEditorHost> {
         filename: file.name,
         extension: file.extension,
       );
-      final attachment =
-          await ref.read(attachmentRepositoryProvider).saveAttachment(
-                pageId: widget.pageId,
-                blockId: newBlockId,
-                sourceFile: file,
-                mimeType: resolvedMime == 'application/octet-stream'
-                    ? 'image/${file.extension ?? 'jpeg'}'
-                    : resolvedMime,
-              );
+      final attachment = await MediaSaveProgressDialog.run(
+        context,
+        title: 'Saving image...',
+        initialMessage: 'Saving to local storage...',
+        task: (reportProgress) =>
+            ref.read(attachmentRepositoryProvider).saveAttachment(
+                  pageId: widget.pageId,
+                  blockId: newBlockId,
+                  sourceFile: file,
+                  mimeType: resolvedMime == 'application/octet-stream'
+                      ? 'image/${file.extension ?? 'jpeg'}'
+                      : resolvedMime,
+                  onProgress: reportProgress,
+                ),
+      );
 
       if (mounted) {
         final placementMetadata =
@@ -598,13 +621,19 @@ class SuperEditorHostState extends ConsumerState<SuperEditorHost> {
         extension: file.extension,
       );
 
-      final attachment =
-          await ref.read(attachmentRepositoryProvider).saveAttachment(
-                pageId: widget.pageId,
-                blockId: newBlockId,
-                sourceFile: file,
-                mimeType: mimeType,
-              );
+      final attachment = await MediaSaveProgressDialog.run(
+        context,
+        title: 'Saving file...',
+        initialMessage: 'Saving to local storage...',
+        task: (reportProgress) =>
+            ref.read(attachmentRepositoryProvider).saveAttachment(
+                  pageId: widget.pageId,
+                  blockId: newBlockId,
+                  sourceFile: file,
+                  mimeType: mimeType,
+                  onProgress: reportProgress,
+                ),
+      );
 
       if (mounted) {
         final placementMetadata =
@@ -699,8 +728,26 @@ class SuperEditorHostState extends ConsumerState<SuperEditorHost> {
       final newBlockId = const Uuid().v7();
       _adapter.registry
           .registerPendingMapping(nodeId: newNodeId, blockId: newBlockId);
-      final attachment =
-          await ref.read(attachmentRepositoryProvider).saveAttachment(
+      final saveLabel = mimeType.toLowerCase().startsWith('video/')
+          ? 'Saving video...'
+          : mimeType.toLowerCase().startsWith('image/')
+              ? 'Saving image...'
+              : 'Saving attachment...';
+      final attachment = mounted
+          ? await MediaSaveProgressDialog.run(
+              context,
+              title: saveLabel,
+              initialMessage: 'Saving to local storage...',
+              task: (reportProgress) =>
+                  ref.read(attachmentRepositoryProvider).saveAttachment(
+                        pageId: widget.pageId,
+                        blockId: newBlockId,
+                        sourceFile: file,
+                        mimeType: mimeType,
+                        onProgress: reportProgress,
+                      ),
+            )
+          : await ref.read(attachmentRepositoryProvider).saveAttachment(
                 pageId: widget.pageId,
                 blockId: newBlockId,
                 sourceFile: file,

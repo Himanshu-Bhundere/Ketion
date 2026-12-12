@@ -25,6 +25,7 @@ import '../../domain/models/block_data_models.dart';
 import '../../domain/models/visible_block.dart';
 import '../../domain/services/list_numbering_service.dart';
 import '../../../media/data/repositories/attachment_repository_impl.dart';
+import '../../../media/presentation/widgets/media_progress_dialog.dart';
 import '../../../settings/presentation/providers/settings_providers.dart';
 import '../../../../core/theme/editor_layout_config.dart';
 import '../../../../core/utils/result.dart';
@@ -295,12 +296,28 @@ class _BlockEditorWidgetState extends ConsumerState<BlockEditorWidget> {
         ? await mediaPicker.pickImage(
             pageId: block.pageId,
             blockId: block.id,
-            onCheckSize: handleSizeCheck,
+            onCheckSize: (size) async {
+              final ok = await handleSizeCheck(size);
+              if (!ok || !mounted) return false;
+              return true;
+            },
+            runWithProgress: <T>(title, task) => MediaSaveProgressDialog.run<T>(
+              context,
+              title: title,
+              initialMessage: 'Saving to local storage...',
+              task: task,
+            ),
           )
         : await mediaPicker.pickFile(
             pageId: block.pageId,
             blockId: block.id,
             onCheckSize: handleSizeCheck,
+            runWithProgress: <T>(title, task) => MediaSaveProgressDialog.run<T>(
+              context,
+              title: title,
+              initialMessage: 'Saving to local storage...',
+              task: task,
+            ),
           );
 
     if (attachment != null) {
@@ -489,12 +506,30 @@ class _BlockEditorWidgetState extends ConsumerState<BlockEditorWidget> {
       attachmentRepositoryProvider,
     );
     try {
-      final attachment = await attachmentRepo.saveAttachment(
-        pageId: block.pageId,
-        blockId: block.id,
-        sourceFile: file,
-        mimeType: mimeType,
-      );
+      final label = mimeType.startsWith('video/')
+          ? 'Saving video...'
+          : mimeType.startsWith('image/')
+              ? 'Saving image...'
+              : 'Saving attachment...';
+      final attachment = mounted
+          ? await MediaSaveProgressDialog.run(
+              context,
+              title: label,
+              initialMessage: 'Saving to local storage...',
+              task: (reportProgress) => attachmentRepo.saveAttachment(
+                pageId: block.pageId,
+                blockId: block.id,
+                sourceFile: file,
+                mimeType: mimeType,
+                onProgress: reportProgress,
+              ),
+            )
+          : await attachmentRepo.saveAttachment(
+              pageId: block.pageId,
+              blockId: block.id,
+              sourceFile: file,
+              mimeType: mimeType,
+            );
 
       String resolvedType = 'file';
       if (mimeType.startsWith('image/')) {

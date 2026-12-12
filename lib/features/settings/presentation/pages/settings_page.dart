@@ -5,6 +5,7 @@ import '../../domain/models/app_settings_model.dart';
 import '../widgets/sync_settings_section.dart';
 import 'package:go_router/go_router.dart';
 import '../../../assistive_ball/presentation/providers/assistive_ball_provider.dart';
+import '../../../media/presentation/widgets/media_progress_dialog.dart';
 
 class SettingsPage extends ConsumerStatefulWidget {
   final bool scrollToSync;
@@ -233,12 +234,18 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                         const Text('Export database and attachments locally'),
                     onTap: () async {
                       try {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('Preparing backup...')),
-                        );
                         final exported = await ref
                             .read(backupServiceProvider)
-                            .exportBackup();
+                            .exportBackup(
+                              runWithProgress: <T>(title, task) =>
+                                  MediaSaveProgressDialog.run<T>(
+                                context,
+                                title: title,
+                                initialMessage: 'Preparing backup...',
+                                icon: Icons.backup,
+                                task: task,
+                              ),
+                            );
                         if (context.mounted) {
                           ScaffoldMessenger.of(context).hideCurrentSnackBar();
                           if (exported) {
@@ -266,14 +273,18 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                     ),
                     onTap: () async {
                       try {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text('Select backup file...'),
-                          ),
-                        );
                         final restored = await ref
                             .read(backupServiceProvider)
-                            .restoreBackup();
+                            .restoreBackup(
+                              runWithProgress: <T>(title, task) =>
+                                  MediaSaveProgressDialog.run<T>(
+                                context,
+                                title: title,
+                                initialMessage: 'Restoring backup...',
+                                icon: Icons.restore,
+                                task: task,
+                              ),
+                            );
                         if (!restored) {
                           if (context.mounted) {
                             ScaffoldMessenger.of(context).hideCurrentSnackBar();

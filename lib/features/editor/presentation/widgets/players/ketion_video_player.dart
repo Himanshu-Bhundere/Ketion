@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:super_editor/super_editor.dart';
-import '../../../../media/domain/entities/attachment_upload_status.dart';
 import '../../../../media/presentation/providers/attachment_provider.dart';
+import '../../../../media/presentation/widgets/media_progress_dialog.dart';
 import '../../../../media/data/repositories/attachment_repository_impl.dart';
 import '../../../../media/data/services/attachment_export_service.dart';
 import '../../../../media/data/services/attachment_sync_service_impl.dart';
@@ -76,7 +76,16 @@ class KetionVideoPlayerComponent extends ConsumerWidget {
                         if (value == 'save') {
                           final success = await ref
                               .read(attachmentExportServiceProvider)
-                              .saveAttachmentToDevice(localPath);
+                              .saveAttachmentToDevice(
+                                localPath,
+                                runWithProgress: <T>(title, task) =>
+                                    MediaSaveProgressDialog.run<T>(
+                                  context,
+                                  title: title,
+                                  initialMessage: 'Saving to local storage...',
+                                  task: task,
+                                ),
+                              );
                           if (context.mounted) {
                             ScaffoldMessenger.of(context).showSnackBar(
                               SnackBar(
@@ -93,6 +102,9 @@ class KetionVideoPlayerComponent extends ConsumerWidget {
                             editor!.execute([
                               DeleteNodeRequest(nodeId: nodeId!),
                             ]);
+                            // Let Flutter unmount & dispose VideoPlayerController so
+                            // Windows releases the open file handle before deletion.
+                            await WidgetsBinding.instance.endOfFrame;
                           }
                           await ref
                               .read(attachmentRepositoryProvider)
@@ -129,86 +141,22 @@ class KetionVideoPlayerComponent extends ConsumerWidget {
                     ),
                   ),
                 ),
-                // Upload progress overlay
-                if (progress != null)
-                  Positioned(
-                    bottom: 8,
-                    left: 8,
-                    right: 8,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                      decoration: BoxDecoration(
-                        color: Colors.black87,
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(
-                                  'Uploading video... ${(progress * 100).toInt()}%',
-                                  style: const TextStyle(color: Colors.white, fontSize: 11),
-                                ),
-                                const SizedBox(height: 4),
-                                LinearProgressIndicator(
-                                  value: progress,
-                                  backgroundColor: Colors.white24,
-                                ),
-                              ],
-                            ),
-                          ),
-                          IconButton(
-                            icon: const Icon(Icons.close, color: Colors.white, size: 16),
-                            onPressed: () {
-                              ref.read(attachmentSyncServiceProvider).cancelSync(attachmentId);
-                            },
-                            tooltip: 'Cancel upload',
-                            padding: EdgeInsets.zero,
-                            constraints: const BoxConstraints(minWidth: 24, minHeight: 24),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                if (progress == null &&
-                    (attachment.uploadStatus == AttachmentUploadStatus.failed ||
-                        attachment.uploadStatus == AttachmentUploadStatus.cancelled))
-                  Positioned(
-                    bottom: 8,
-                    left: 8,
-                    right: 8,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                      decoration: BoxDecoration(
-                        color: Colors.black87,
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                      child: Row(
-                        children: [
-                          const Expanded(
-                            child: Text(
-                              'Video upload failed or cancelled',
-                              style: TextStyle(
-                                color: Colors.white,
-                                fontSize: 11,
-                              ),
-                            ),
-                          ),
-                          TextButton(
-                            onPressed: () {
-                              ref
-                                  .read(attachmentSyncServiceProvider)
-                                  .uploadAttachment(attachment);
-                            },
-                            child: const Text('Retry'),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
+                // Upload progress / retry overlay
+                AttachmentUploadProgressOverlay(
+                  attachment: attachment,
+                  progress: progress,
+                  isVideo: true,
+                  onCancel: () {
+                    ref
+                        .read(attachmentSyncServiceProvider)
+                        .cancelSync(attachmentId);
+                  },
+                  onRetry: () {
+                    ref
+                        .read(attachmentSyncServiceProvider)
+                        .uploadAttachment(attachment);
+                  },
+                ),
               ],
             );
           },

@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../blocks/domain/entities/block.dart';
 import '../../../../media/presentation/providers/attachment_provider.dart';
+import '../../../../media/presentation/widgets/media_progress_dialog.dart';
+import '../../../../media/data/services/attachment_sync_service_impl.dart';
 import '../../../domain/models/block_data_models.dart';
 
 class ImageBlockWidget extends ConsumerStatefulWidget {
@@ -82,20 +84,42 @@ class _ImageBlockWidgetState extends ConsumerState<ImageBlockWidget> {
               );
             }
 
+            final progress =
+                ref.watch(attachmentUploadProgressProvider(attachment.id));
+
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(8.0),
-                  child: kIsWeb
-                      ? Image.network(
-                          localPath,
-                          fit: BoxFit.contain,
-                        )
-                      : Image.file(
-                          io.File(localPath),
-                          fit: BoxFit.contain,
-                        ),
+                Stack(
+                  children: [
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(8.0),
+                      child: kIsWeb
+                          ? Image.network(
+                              localPath,
+                              fit: BoxFit.contain,
+                            )
+                          : Image.file(
+                              io.File(localPath),
+                              fit: BoxFit.contain,
+                            ),
+                    ),
+                    AttachmentUploadProgressOverlay(
+                      attachment: attachment,
+                      progress: progress,
+                      isVideo: false,
+                      onCancel: () {
+                        ref
+                            .read(attachmentSyncServiceProvider)
+                            .cancelSync(attachment.id);
+                      },
+                      onRetry: () {
+                        ref
+                            .read(attachmentSyncServiceProvider)
+                            .uploadAttachment(attachment);
+                      },
+                    ),
+                  ],
                 ),
                 if (_blockData.caption != null &&
                     _blockData.caption!.isNotEmpty)

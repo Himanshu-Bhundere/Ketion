@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/utils/result.dart';
 import '../../../media/presentation/providers/media_picker_provider.dart';
+import '../../../media/presentation/widgets/media_progress_dialog.dart';
 import '../../../pages/domain/entities/page.dart' as entity;
 import '../../../pages/presentation/providers/page_providers.dart';
 import '../../../pages/presentation/widgets/page_cover_image.dart';
@@ -87,7 +88,15 @@ class _PageHeaderState extends ConsumerState<PageHeader> {
   Future<void> _pickCover(BuildContext context) async {
     try {
       final picker = ref.read(mediaPickerProvider);
-      final attachment = await picker.pickCoverImage(pageId: widget.page.id);
+      final attachment = await picker.pickCoverImage(
+        pageId: widget.page.id,
+        runWithProgress: <T>(title, task) => MediaSaveProgressDialog.run<T>(
+          context,
+          title: title,
+          initialMessage: 'Saving to local storage...',
+          task: task,
+        ),
+      );
       if (attachment != null) {
         await widget.onCoverChanged?.call(attachment.id);
       }

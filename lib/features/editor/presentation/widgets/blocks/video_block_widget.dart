@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../blocks/domain/entities/block.dart';
 import '../../../../media/presentation/providers/attachment_provider.dart';
+import '../../../../media/presentation/widgets/media_progress_dialog.dart';
+import '../../../../media/data/services/attachment_sync_service_impl.dart';
 import '../../../domain/models/block_data_models.dart';
 import '../players/ketion_in_frame_player.dart';
 
@@ -83,10 +85,32 @@ class _VideoBlockWidgetState extends ConsumerState<VideoBlockWidget> {
               );
             }
 
-            return KetionInFramePlayer(
-              filePath: localPath,
-              caption: _blockData.caption,
-              allowFullscreen: widget.allowFullscreen,
+            final progress =
+                ref.watch(attachmentUploadProgressProvider(attachment.id));
+
+            return Stack(
+              children: [
+                KetionInFramePlayer(
+                  filePath: localPath,
+                  caption: _blockData.caption,
+                  allowFullscreen: widget.allowFullscreen,
+                ),
+                AttachmentUploadProgressOverlay(
+                  attachment: attachment,
+                  progress: progress,
+                  isVideo: true,
+                  onCancel: () {
+                    ref
+                        .read(attachmentSyncServiceProvider)
+                        .cancelSync(attachment.id);
+                  },
+                  onRetry: () {
+                    ref
+                        .read(attachmentSyncServiceProvider)
+                        .uploadAttachment(attachment);
+                  },
+                ),
+              ],
             );
           },
           loading: () => const SizedBox(

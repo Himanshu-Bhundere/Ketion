@@ -23,6 +23,12 @@ class MediaPickerService {
     required String pageId,
     required String blockId,
     Future<bool> Function(int sizeInBytes)? onCheckSize,
+    void Function(double progress, String stage)? onProgress,
+    Future<T> Function<T>(
+      String title,
+      Future<T> Function(void Function(double progress, String stage) report)
+          task,
+    )? runWithProgress,
   }) async {
     final xFile = await _imagePicker.pickImage(source: ImageSource.gallery);
     if (xFile == null) return null;
@@ -46,11 +52,25 @@ class MediaPickerService {
         filename: xFile.name,
       );
 
+      if (runWithProgress != null) {
+        return await runWithProgress(
+          'Saving image...',
+          (report) => _repository.saveAttachment(
+            pageId: pageId,
+            blockId: blockId,
+            sourceFile: platformFile,
+            mimeType: mimeType,
+            onProgress: report,
+          ),
+        );
+      }
+
       final attachment = await _repository.saveAttachment(
         pageId: pageId,
         blockId: blockId,
         sourceFile: platformFile,
         mimeType: mimeType,
+        onProgress: onProgress,
       );
       return attachment;
     } catch (e) {
@@ -63,6 +83,7 @@ class MediaPickerService {
     required String blockId,
     required PlatformFile file,
     String? mimeType,
+    void Function(double progress, String stage)? onProgress,
   }) async {
     try {
       final resolvedMimeType = MimeTypeUtils.resolve(
@@ -76,6 +97,7 @@ class MediaPickerService {
         blockId: blockId,
         sourceFile: file,
         mimeType: resolvedMimeType,
+        onProgress: onProgress,
       );
       return attachment;
     } catch (e) {
@@ -88,6 +110,12 @@ class MediaPickerService {
     required String pageId,
     required String blockId,
     Future<bool> Function(int sizeInBytes)? onCheckSize,
+    void Function(double progress, String stage)? onProgress,
+    Future<T> Function<T>(
+      String title,
+      Future<T> Function(void Function(double progress, String stage) report)
+          task,
+    )? runWithProgress,
   }) async {
     final result = await FilePicker.platform.pickFiles(withData: kIsWeb);
     if (result == null || result.files.isEmpty) return null;
@@ -106,11 +134,30 @@ class MediaPickerService {
         extension: platformFile.extension,
       );
 
+      if (runWithProgress != null) {
+        final label = mimeType.startsWith('video/')
+            ? 'Saving video...'
+            : mimeType.startsWith('image/')
+                ? 'Saving image...'
+                : 'Saving file...';
+        return await runWithProgress(
+          label,
+          (report) => _repository.saveAttachment(
+            pageId: pageId,
+            blockId: blockId,
+            sourceFile: platformFile,
+            mimeType: mimeType,
+            onProgress: report,
+          ),
+        );
+      }
+
       final attachment = await _repository.saveAttachment(
         pageId: pageId,
         blockId: blockId,
         sourceFile: platformFile,
         mimeType: mimeType,
+        onProgress: onProgress,
       );
       return attachment;
     } catch (e) {
@@ -121,6 +168,12 @@ class MediaPickerService {
   Future<Attachment?> pickCoverImage({
     required String pageId,
     int maxSizeInBytes = 50 * 1024 * 1024,
+    void Function(double progress, String stage)? onProgress,
+    Future<T> Function<T>(
+      String title,
+      Future<T> Function(void Function(double progress, String stage) report)
+          task,
+    )? runWithProgress,
   }) async {
     final result = await FilePicker.platform.pickFiles(
       type: FileType.image,
@@ -149,11 +202,25 @@ class MediaPickerService {
         ? 'image/jpeg'
         : mimeType;
 
+    if (runWithProgress != null) {
+      return runWithProgress(
+        'Saving cover image...',
+        (report) => _repository.saveAttachment(
+          pageId: pageId,
+          blockId: 'page-cover:$pageId',
+          sourceFile: file,
+          mimeType: resolvedMime,
+          onProgress: report,
+        ),
+      );
+    }
+
     return _repository.saveAttachment(
       pageId: pageId,
       blockId: 'page-cover:$pageId',
       sourceFile: file,
       mimeType: resolvedMime,
+      onProgress: onProgress,
     );
   }
 

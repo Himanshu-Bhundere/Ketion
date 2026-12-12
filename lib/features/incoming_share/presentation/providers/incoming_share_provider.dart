@@ -15,6 +15,7 @@ import '../../../blocks/presentation/providers/block_providers.dart';
 import '../../../editor/domain/models/block_data_models.dart';
 import '../../../editor/presentation/providers/editor_state_provider.dart';
 import '../../../media/presentation/providers/media_picker_provider.dart';
+import '../../../media/presentation/widgets/media_progress_dialog.dart';
 import '../../../pages/presentation/providers/page_providers.dart';
 import '../../data/services/incoming_share_service.dart';
 import '../../domain/models/incoming_share_item.dart';
@@ -83,10 +84,27 @@ class IncomingShareCoordinator {
     if (activePageId != null) {
       final messenger = ScaffoldMessenger.maybeOf(navContext);
       try {
-        await importItemsToPages(
-          items: items,
-          pageIds: [activePageId],
-        );
+        // When an active editor hosts `insertIncomingItem`, it shows its own
+        // progress dialog per file; otherwise wrap batch import here.
+        final hasEditorCallback =
+            _ref.read(editorInsertItemCallbackProvider(activePageId)) != null;
+        if (hasEditorCallback || !navContext.mounted) {
+          await importItemsToPages(
+            items: items,
+            pageIds: [activePageId],
+          );
+        } else {
+          await MediaSaveProgressDialog.run<void>(
+            navContext,
+            title: 'Saving attachment...',
+            initialMessage: 'Saving to local storage...',
+            task: (reportProgress) => importItemsToPages(
+              items: items,
+              pageIds: [activePageId],
+              onProgress: reportProgress,
+            ),
+          );
+        }
         messenger?.showSnackBar(
           SnackBar(
             content: Text(
@@ -126,10 +144,23 @@ class IncomingShareCoordinator {
         items: items,
         onConfirm: (selectedPageIds) async {
           try {
-            await importItemsToPages(
-              items: items,
-              pageIds: selectedPageIds,
-            );
+            if (currentNavContext.mounted) {
+              await MediaSaveProgressDialog.run<void>(
+                currentNavContext,
+                title: 'Saving attachments...',
+                initialMessage: 'Saving to local storage...',
+                task: (reportProgress) => importItemsToPages(
+                  items: items,
+                  pageIds: selectedPageIds,
+                  onProgress: reportProgress,
+                ),
+              );
+            } else {
+              await importItemsToPages(
+                items: items,
+                pageIds: selectedPageIds,
+              );
+            }
             if (currentNavContext.mounted) {
               ScaffoldMessenger.maybeOf(currentNavContext)?.showSnackBar(
                 SnackBar(
@@ -178,8 +209,11 @@ class IncomingShareCoordinator {
   Future<void> importItemsToPages({
     required List<IncomingShareItem> items,
     required List<String> pageIds,
+    void Function(double progress, String stage)? onProgress,
   }) async {
     final activePageId = getActiveEditorPageId();
+    final totalItems = pageIds.length * items.length;
+    var processedItems = 0;
     for (final pageId in pageIds) {
       final insertCallback = activePageId == pageId
           ? _ref.read(editorInsertItemCallbackProvider(pageId))
@@ -187,6 +221,7 @@ class IncomingShareCoordinator {
       if (insertCallback != null) {
         for (final item in items) {
           await insertCallback(item);
+          processedItems++;
         }
         continue;
       }
@@ -234,12 +269,22 @@ class IncomingShareCoordinator {
             size: resolvedSize,
           );
 
+          final baseProgress =
+              totalItems > 0 ? processedItems / totalItems : 0.0;
+          final span = totalItems > 0 ? 1.0 / totalItems : 1.0;
           final attachment = await mediaPicker.importExternalFile(
             pageId: pageId,
             blockId: blockId,
             file: platformFile,
             mimeType: resolvedMime,
+            onProgress: onProgress != null
+                ? (p, stage) => onProgress(
+                      (baseProgress + (p * span)).clamp(0.0, 1.0),
+                      stage,
+                    )
+                : null,
           );
+          processedItems++;
 
           if (attachment == null) {
             throw StateError(

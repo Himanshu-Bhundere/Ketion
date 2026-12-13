@@ -8,17 +8,23 @@ class SyncNowUseCase {
   final AttachmentSyncService attachmentSyncService;
   final void Function(double progress, String message)? onProgress;
   final Future<void> Function()? onCleanupOrphans;
+  final void Function()? onDataSynced;
 
   SyncNowUseCase(
     this.repository,
     this.attachmentSyncService, {
     this.onProgress,
     this.onCleanupOrphans,
+    this.onDataSynced,
   });
 
   Future<Result<void>> call() async {
     final result = await repository.syncNow();
     if (result is Success) {
+      // Refresh UI providers immediately so synced notes appear on Home/Notes
+      // without waiting for large attachment transfers to finish.
+      onDataSynced?.call();
+
       onProgress?.call(0.86, 'Syncing attachments...');
       await attachmentSyncService.syncPendingAttachments();
 
@@ -34,12 +40,14 @@ class SyncNowUseCase {
               .lastSyncUploadedAny) {
         onProgress?.call(0.98, 'Finalizing attachment metadata...');
         final followUp = await repository.syncNow();
+        onDataSynced?.call();
         if (followUp is Success) {
           onProgress?.call(1.0, 'Sync complete');
         }
         return followUp;
       }
 
+      onDataSynced?.call();
       onProgress?.call(1.0, 'Sync complete');
     }
     return result;

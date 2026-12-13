@@ -5,11 +5,14 @@ import 'package:ketion/core/services/background_sync_scheduler_factory.dart';
 import 'package:ketion/core/services/connectivity_service.dart';
 import 'package:ketion/core/services/connectivity_service_impl.dart';
 import 'package:ketion/features/auth/presentation/providers/auth_providers.dart';
+import 'package:ketion/features/collections/presentation/providers/collection_providers.dart';
 import 'package:ketion/features/media/data/repositories/attachment_repository_impl.dart';
 import 'package:ketion/features/media/data/services/attachment_storage_service.dart';
 import 'package:ketion/features/media/data/services/attachment_sync_service_impl.dart';
 import 'package:ketion/features/media/presentation/providers/attachment_provider.dart';
+import 'package:ketion/features/pages/presentation/providers/page_providers.dart';
 import 'package:ketion/features/settings/presentation/providers/settings_providers.dart';
+import 'package:ketion/features/tags/presentation/providers/tag_providers.dart';
 import 'package:ketion/features/sync/data/providers/google_drive_sync_provider.dart';
 import 'package:ketion/features/sync/data/repositories/sync_engine_repository_impl.dart';
 import 'package:ketion/features/sync/data/repositories/sync_queue_repository_impl.dart';
@@ -160,6 +163,20 @@ final syncNowUseCaseProvider = Provider<SyncNowUseCase>((ref) {
       );
     },
     onCleanupOrphans: () => attachmentRepo.garbageCollectOrphanedFiles(),
+    onDataSynced: () {
+      ref.invalidate(recentPagesProvider);
+      ref.invalidate(allPagesProvider);
+      ref.invalidate(favoritePagesProvider);
+      ref.invalidate(templatePagesProvider);
+      ref.invalidate(deletedPagesProvider);
+      ref.invalidate(pageProvider);
+      ref.invalidate(collectionsFutureProvider);
+      ref.invalidate(pageCollectionsFutureProvider);
+      ref.invalidate(tagsFutureProvider);
+      ref.invalidate(pageTagsFutureProvider);
+      ref.invalidate(attachmentProvider);
+      ref.invalidate(attachmentPathProvider);
+    },
   );
 });
 

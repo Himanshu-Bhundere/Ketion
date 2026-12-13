@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:ketion/core/database/app_database.dart';
 import 'package:ketion/core/errors/failures.dart';
 import 'package:ketion/core/security/device_identity.dart';
 import 'package:ketion/core/utils/logger.dart';
@@ -266,6 +267,10 @@ class SyncController extends StateNotifier<SyncUiState> {
     try {
       final deviceId = await DeviceIdentity.getDeviceId();
       final providerId = _ref.read(syncProviderInterfaceProvider).providerId;
+      // Clear processed batches so Full Resync re-applies any batch whose local
+      // rows are missing/stale while ConflictResolver still guards newer edits.
+      final db = _ref.read(appDatabaseProvider);
+      await db.delete(db.processedBatches).go();
       await _ref.read(syncStateRepositoryProvider).saveSyncState(
             SyncStateEntity(
               deviceId: deviceId,

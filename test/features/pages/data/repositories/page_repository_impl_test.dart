@@ -1,7 +1,14 @@
 import 'dart:convert';
-import 'package:flutter_test/flutter_test.dart';
+import 'dart:io' as io;
+import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
+import 'package:plugin_platform_interface/plugin_platform_interface.dart';
 import 'package:ketion/core/database/app_database.dart';
+import 'package:ketion/features/media/data/services/attachment_storage_service.dart';
+import 'package:ketion/features/media/data/services/checksum_service.dart';
 import 'package:ketion/features/pages/data/repositories/page_repository_impl.dart';
 import 'package:ketion/features/pages/domain/entities/page.dart' as domain;
 import 'package:ketion/features/sync/data/repositories/sync_queue_repository_impl.dart';
@@ -10,6 +17,16 @@ import 'package:ketion/features/sync/domain/repositories/sync_queue_repository.d
 import 'package:ketion/core/errors/failures.dart';
 import 'package:ketion/core/utils/result.dart';
 import 'package:ketion/core/utils/logger.dart';
+
+class _MockPathProviderPlatform extends Fake
+    with MockPlatformInterfaceMixin
+    implements PathProviderPlatform {
+  final io.Directory tempDir;
+  _MockPathProviderPlatform(this.tempDir);
+
+  @override
+  Future<String?> getApplicationSupportPath() async => tempDir.path;
+}
 
 class _FailingSyncQueueRepository implements SyncQueueRepository {
   @override
@@ -195,6 +212,95 @@ void main() {
       expect(stored.title, 'Original');
       expect(stored.deleted, isFalse);
       expect(stored.version, 1);
+    });
+
+    test('permanentlyDeletePage soft-deletes attachments for Drive cleanup and removes local files', () async {
+      final tempDir =
+          await io.Directory.systemTemp.createTemp('page_perm_delete_');
+      addTearDown(() async {
+        if (await tempDir.exists()) {
+          await tempDir.delete(recursive: true);
+        }
+      });
+      PathProviderPlatform.instance = _MockPathProviderPlatform(tempDir);
+
+      final storageService = AttachmentStorageService(ChecksumService());
+      final syncQueue = SyncQueueRepositoryImpl(database);
+      final repoWithStorage = PageRepositoryImpl(
+        database,
+        syncQueue,
+        AppLogger(),
+        storageService: storageService,
+      );
+
+      final sourceFile = io.File('${tempDir.path}/sample.txt');
+      await sourceFile.writeAsString('trash cleanup content');
+      final saved = await storageService.saveAttachment(
+        PlatformFile(
+          name: 'sample.txt',
+          path: sourceFile.path,
+          size: await sourceFile.length(),
+        ),
+        generateThumbnail: false,
+        compressImage: false,
+      );
+      final absPath = await storageService.resolvePath(saved.relativePath);
+      expect(await io.File(absPath).exists(), isTrue);
+
+      final now = DateTime.now().toUtc();
+      await repoWithStorage.createPage(
+        domain.Page(
+          id: 'trash-page',
+          title: 'To Delete',
+          createdAt: now,
+          updatedAt: now,
+        ),
+      );
+      await database.into(database.blocks).insert(
+            BlocksCompanion.insert(
+              id: 'trash-media-block',
+              pageId: 'trash-page',
+              type: 'file',
+              position: 1.0,
+              data: '{"attachmentId":"trash-att"}',
+              createdAt: now,
+              updatedAt: now,
+            ),
+          );
+      await database.into(database.attachments).insert(
+            AttachmentsCompanion.insert(
+              id: 'trash-att',
+              blockId: 'trash-media-block',
+              driveFileId: const Value('drive-trash-file'),
+              localPath: Value(saved.relativePath),
+              mimeType: 'text/plain',
+              checksumSha256: Value(saved.hash),
+              fileSize: await sourceFile.length(),
+              uploadStatus: const Value('Uploaded'),
+              createdAt: Value(now),
+              updatedAt: Value(now),
+            ),
+          );
+
+      await repoWithStorage.deletePage('trash-page');
+      final res = await repoWithStorage.permanentlyDeletePage('trash-page');
+      expect(res.isSuccess, isTrue);
+
+      expect(await io.File(absPath).exists(), isFalse);
+      final attRow = await (database.select(database.attachments)
+            ..where((t) => t.id.equals('trash-att')))
+          .getSingle();
+      expect(attRow.deleted, isTrue);
+      expect(attRow.driveFileId, 'drive-trash-file');
+
+      final deleteQueue = await (database.select(database.syncQueue)
+            ..where(
+              (t) =>
+                  t.entityTable.equals('attachments') &
+                  t.entityId.equals('trash-att'),
+            ))
+          .getSingle();
+      expect(deleteQueue.operation, 'delete');
     });
   });
 }

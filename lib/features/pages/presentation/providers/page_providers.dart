@@ -10,12 +10,19 @@ import '../../domain/usecases/create_page_usecase.dart';
 import '../../domain/usecases/delete_page_usecase.dart';
 import '../../domain/usecases/get_page_usecase.dart';
 import '../../domain/usecases/update_page_usecase.dart';
+import '../../../media/data/services/attachment_storage_service.dart';
 import '../../../sync/presentation/providers/sync_providers.dart';
 
 final pageRepositoryProvider = Provider<PageRepository>((ref) {
   final db = ref.watch(appDatabaseProvider);
   final syncQueue = ref.watch(syncQueueRepositoryProvider);
-  return PageRepositoryImpl(db, syncQueue, appLogger);
+  final storageService = ref.watch(attachmentStorageServiceProvider);
+  return PageRepositoryImpl(
+    db,
+    syncQueue,
+    appLogger,
+    storageService: storageService,
+  );
 });
 
 final createPageUseCaseProvider = Provider<CreatePageUseCase>((ref) {

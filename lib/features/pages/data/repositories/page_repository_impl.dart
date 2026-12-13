@@ -12,14 +12,22 @@ import '../../../sync/domain/repositories/sync_queue_repository.dart';
 import '../../../sync/domain/entities/sync_queue_item.dart';
 import '../../../blocks/domain/entities/block.dart' as block_domain;
 import '../../../blocks/data/models/block_mapper.dart';
+import '../../../media/data/models/attachment_mapper.dart';
+import '../../../media/data/services/attachment_storage_service.dart';
 import '../models/page_mapper.dart';
 
 class PageRepositoryImpl implements PageRepository {
   final AppDatabase _db;
   final SyncQueueRepository _syncQueue;
   final AppLogger _logger;
+  final AttachmentStorageService? _storageService;
 
-  PageRepositoryImpl(this._db, this._syncQueue, this._logger);
+  PageRepositoryImpl(
+    this._db,
+    this._syncQueue,
+    this._logger, {
+    AttachmentStorageService? storageService,
+  }) : _storageService = storageService;
 
   Future<void> _enqueueOrThrow(SyncQueueItem item) async {
     final result = await _syncQueue.enqueueOrCoalesce(item);
@@ -380,12 +388,116 @@ class PageRepositoryImpl implements PageRepository {
     }
   }
 
+  Future<List<AttachmentData>> _collectAndSoftDeletePageAttachments(
+    List<Page> targetPages,
+  ) async {
+    if (targetPages.isEmpty) return const [];
+
+    final pageIds = targetPages.map((p) => p.id).toSet();
+    final coverIds = targetPages
+        .map((p) => p.coverImage)
+        .whereType<String>()
+        .where((id) => id.isNotEmpty)
+        .toSet();
+    final coverBlockIds = pageIds.map((id) => 'page-cover:$id').toSet();
+
+    final blockRows = await (_db.select(_db.blocks)
+          ..where((t) => t.pageId.isIn(pageIds)))
+        .get();
+    final blockIds = blockRows.map((b) => b.id).toSet();
+
+    final allAttachments = await _db.select(_db.attachments).get();
+    final matching = allAttachments.where((att) {
+      if (att.deleted) return false;
+      return blockIds.contains(att.blockId) ||
+          coverBlockIds.contains(att.blockId) ||
+          coverIds.contains(att.id);
+    }).toList();
+
+    final now = DateTime.now().toUtc();
+    for (final att in matching) {
+      final newVersion = att.version + 1;
+      await (_db.update(_db.attachments)..where((t) => t.id.equals(att.id)))
+          .write(
+        AttachmentsCompanion(
+          deleted: const Value(true),
+          version: Value(newVersion),
+          updatedAt: Value(now),
+        ),
+      );
+
+      final updatedDomain = att.toDomain().copyWith(
+            deleted: true,
+            version: newVersion,
+            updatedAt: now,
+          );
+      await _enqueueOrThrow(
+        SyncQueueItem(
+          id: const Uuid().v7(),
+          entityTable: 'attachments',
+          entityId: att.id,
+          operation: 'delete',
+          payload: jsonEncode(updatedDomain.toJson()),
+          batchId: null,
+          version: newVersion,
+          updatedAt: now,
+          createdAt: now,
+        ),
+      );
+    }
+
+    return matching;
+  }
+
+  Future<void> _deleteUnreferencedAttachmentFiles(
+    List<AttachmentData> deletedAttachments,
+  ) async {
+    final storage = _storageService;
+    if (storage == null || deletedAttachments.isEmpty) return;
+
+    final activeRows = await (_db.select(_db.attachments)
+          ..where((t) => t.deleted.equals(false)))
+        .get();
+    final activePaths = <String>{};
+    for (final row in activeRows) {
+      if (row.localPath != null && row.localPath!.isNotEmpty) {
+        activePaths.add(row.localPath!.replaceAll('\\', '/'));
+      }
+      if (row.thumbnailPath != null && row.thumbnailPath!.isNotEmpty) {
+        activePaths.add(row.thumbnailPath!.replaceAll('\\', '/'));
+      }
+    }
+
+    final deletedPaths = <String>{};
+    for (final att in deletedAttachments) {
+      if (att.localPath != null && att.localPath!.isNotEmpty) {
+        deletedPaths.add(att.localPath!.replaceAll('\\', '/'));
+      }
+      if (att.thumbnailPath != null && att.thumbnailPath!.isNotEmpty) {
+        deletedPaths.add(att.thumbnailPath!.replaceAll('\\', '/'));
+      }
+    }
+
+    for (final path in deletedPaths) {
+      if (!activePaths.contains(path)) {
+        await storage.deleteFile(path);
+      }
+    }
+  }
+
   @override
   Future<Result<void>> permanentlyDeletePage(String id) async {
     try {
+      List<AttachmentData> deletedAttachments = const [];
       await _db.transaction(() async {
+        final targetPages = await (_db.select(_db.pages)
+              ..where((t) => t.id.equals(id)))
+            .get();
+        deletedAttachments =
+            await _collectAndSoftDeletePageAttachments(targetPages);
         await (_db.delete(_db.pages)..where((t) => t.id.equals(id))).go();
       });
+      await _deleteUnreferencedAttachmentFiles(deletedAttachments);
       return const Success(null);
     } catch (e, stackTrace) {
       _logger.e('Failed to permanently delete page', e, stackTrace);
@@ -396,10 +508,17 @@ class PageRepositoryImpl implements PageRepository {
   @override
   Future<Result<void>> emptyTrash() async {
     try {
+      List<AttachmentData> deletedAttachments = const [];
       await _db.transaction(() async {
+        final targetPages = await (_db.select(_db.pages)
+              ..where((t) => t.deleted.equals(true)))
+            .get();
+        deletedAttachments =
+            await _collectAndSoftDeletePageAttachments(targetPages);
         await (_db.delete(_db.pages)..where((t) => t.deleted.equals(true)))
             .go();
       });
+      await _deleteUnreferencedAttachmentFiles(deletedAttachments);
       return const Success(null);
     } catch (e, stackTrace) {
       _logger.e('Failed to empty trash', e, stackTrace);

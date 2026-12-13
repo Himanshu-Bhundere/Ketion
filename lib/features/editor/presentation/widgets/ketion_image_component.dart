@@ -216,20 +216,24 @@ class _KetionImageComponentState extends ConsumerState<KetionImageComponent> {
                                     );
                                   }
                                 } else if (value == 'delete') {
+                                  // Capture repo & messenger before DeleteNodeRequest unmounts this widget.
+                                  final attachmentRepo =
+                                      ref.read(attachmentRepositoryProvider);
+                                  final messenger =
+                                      ScaffoldMessenger.maybeOf(context);
                                   if (widget.viewModel.editor != null) {
                                     widget.viewModel.editor!.execute([
                                       DeleteNodeRequest(nodeId: widget.viewModel.nodeId),
                                     ]);
                                     await WidgetsBinding.instance.endOfFrame;
                                   }
-                                  await ref
-                                      .read(attachmentRepositoryProvider)
+                                  await attachmentRepo
                                       .deleteAttachment(attachmentId);
-                                  if (context.mounted) {
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      const SnackBar(content: Text('Image deleted from note')),
-                                    );
-                                  }
+                                  messenger?.showSnackBar(
+                                    const SnackBar(
+                                      content: Text('Image deleted from note'),
+                                    ),
+                                  );
                                 }
                               },
                               itemBuilder: (context) => [

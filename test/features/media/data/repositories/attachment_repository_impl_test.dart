@@ -191,4 +191,39 @@ void main() {
     expect(attachment.originalFileSize, pdfBytes.length);
     expect(attachment.localPath, endsWith('.pdf'));
   });
+
+  test('reconcileDeletedBlockAttachments removes file, prevents upload, and queues Drive deletion when owning block is deleted', () async {
+    final attachment = await repository.saveAttachment(
+      pageId: 'page-1',
+      blockId: 'block-1',
+      sourceFile: PlatformFile(
+        name: p.basename(testFile.path),
+        path: testFile.path,
+        size: testFile.lengthSync(),
+      ),
+      mimeType: 'image/png',
+    );
+    await repository.updateAttachmentSyncStatus(
+      attachment.id,
+      'Uploaded',
+      driveFileId: 'drive-img-99',
+    );
+
+    final resolvedPath = await repository.resolveAttachmentPath(attachment);
+    expect(await File(resolvedPath).exists(), isTrue);
+
+    // Simulate deleting the image block via Backspace/Delete key (blocks.deleted = true).
+    await (database.update(database.blocks)
+          ..where((t) => t.id.equals('block-1')))
+        .write(const BlocksCompanion(deleted: Value(true)));
+
+    final pendingUploads = await repository.getPendingUploads();
+    expect(pendingUploads, isEmpty);
+
+    expect(await repository.getAttachment(attachment.id), isNull);
+    expect(await File(resolvedPath).exists(), isFalse);
+
+    final pendingDeletions = await repository.getPendingRemoteDeletions();
+    expect(pendingDeletions.map((a) => a.driveFileId), ['drive-img-99']);
+  });
 }

@@ -210,6 +210,8 @@ class AttachmentRepositoryImpl implements AttachmentRepository {
 
   @override
   Future<void> garbageCollectOrphanedFiles() async {
+    await reconcileDeletedBlockAttachments();
+
     final validPaths = <String>{};
 
     // Get all non-deleted attachments
@@ -224,6 +226,134 @@ class AttachmentRepositoryImpl implements AttachmentRepository {
     }
 
     await _storageService.garbageCollect(validPaths);
+  }
+
+  @override
+  Future<void> reconcileDeletedBlockAttachments() async {
+    final orphanedRows = <AttachmentData>[];
+    final now = DateTime.now().toUtc();
+
+    await _db.transaction(() async {
+      final activeAttachments = await (_db.select(_db.attachments)
+            ..where((t) => t.deleted.equals(false)))
+          .get();
+      if (activeAttachments.isEmpty) return;
+
+      final blocks = await _db.select(_db.blocks).get();
+      final blockById = {for (final b in blocks) b.id: b};
+
+      final pages = await _db.select(_db.pages).get();
+      final pageById = {for (final p in pages) p.id: p};
+
+      for (final row in activeAttachments) {
+        var shouldDelete = false;
+        if (row.blockId.startsWith('page-cover:')) {
+          final pageId = row.blockId.substring('page-cover:'.length);
+          final page = pageById[pageId];
+          // Only delete cover attachment if the owning page was permanently
+          // removed or switched to a different cover image (keep while in Trash).
+          if (page == null || page.coverImage != row.id) {
+            shouldDelete = true;
+          }
+        } else {
+          final block = blockById[row.blockId];
+          // Only treat as orphaned when the owning block exists and is deleted
+          // (leaves synthetic/test blockIds without a block row untouched).
+          if (block != null && block.deleted) {
+            shouldDelete = true;
+          }
+        }
+
+        if (!shouldDelete) continue;
+
+        final newVersion = row.version + 1;
+        final updatedRows = await (_db.update(_db.attachments)
+              ..where((t) => t.id.equals(row.id)))
+            .write(
+          AttachmentsCompanion(
+            deleted: const Value(true),
+            version: Value(newVersion),
+            updatedAt: Value(now),
+          ),
+        );
+
+        if (updatedRows > 0) {
+          final domainEntity = _mapRowToEntity(row).copyWith(
+            deleted: true,
+            version: newVersion,
+            updatedAt: now,
+          );
+          await _syncQueue.enqueueOrCoalesce(
+            SyncQueueItem(
+              id: const Uuid().v7(),
+              entityTable: 'attachments',
+              entityId: row.id,
+              operation: 'delete',
+              payload: jsonEncode(domainEntity.toJson()),
+              version: newVersion,
+              updatedAt: now,
+              createdAt: now,
+            ),
+          );
+          orphanedRows.add(row);
+        }
+      }
+    });
+
+    for (final row in orphanedRows) {
+      await _deleteIfUnreferenced(row.localPath);
+      await _deleteIfUnreferenced(row.thumbnailPath);
+    }
+  }
+
+  @override
+  Future<List<Attachment>> getPendingRemoteDeletions() async {
+    final deletedRows = await (_db.select(_db.attachments)
+          ..where(
+            (t) => t.deleted.equals(true) & t.driveFileId.isNotNull(),
+          ))
+        .get();
+    if (deletedRows.isEmpty) return const [];
+
+    final activeRows = await (_db.select(_db.attachments)
+          ..where((t) => t.deleted.equals(false)))
+        .get();
+    final activeDriveIds = activeRows
+        .map((r) => r.driveFileId)
+        .whereType<String>()
+        .where((id) => id.isNotEmpty)
+        .toSet();
+    final activeChecksums = activeRows
+        .map((r) => r.checksumSha256)
+        .whereType<String>()
+        .where((h) => h.isNotEmpty)
+        .toSet();
+
+    final seenDriveIds = <String>{};
+    final result = <Attachment>[];
+    for (final row in deletedRows) {
+      final driveId = row.driveFileId;
+      if (driveId == null || driveId.isEmpty) continue;
+      if (activeDriveIds.contains(driveId)) continue;
+      if (row.checksumSha256 != null &&
+          row.checksumSha256!.isNotEmpty &&
+          activeChecksums.contains(row.checksumSha256!)) {
+        continue;
+      }
+      if (seenDriveIds.add(driveId)) {
+        result.add(_mapRowToEntity(row));
+      }
+    }
+    return result;
+  }
+
+  @override
+  Future<void> clearDriveFileId(String id) async {
+    await (_db.update(_db.attachments)..where((t) => t.id.equals(id))).write(
+      const AttachmentsCompanion(
+        driveFileId: Value(null),
+      ),
+    );
   }
 
   @override
@@ -287,6 +417,7 @@ class AttachmentRepositoryImpl implements AttachmentRepository {
 
   @override
   Future<List<Attachment>> getPendingUploads() async {
+    await reconcileDeletedBlockAttachments();
     final rows = await (_db.select(_db.attachments)
           ..where(
             (t) =>

@@ -98,6 +98,10 @@ class KetionVideoPlayerComponent extends ConsumerWidget {
                             );
                           }
                         } else if (value == 'delete') {
+                          // Capture repo & messenger before DeleteNodeRequest unmounts this widget.
+                          final attachmentRepo =
+                              ref.read(attachmentRepositoryProvider);
+                          final messenger = ScaffoldMessenger.maybeOf(context);
                           if (editor != null && nodeId != null) {
                             editor!.execute([
                               DeleteNodeRequest(nodeId: nodeId!),
@@ -106,14 +110,12 @@ class KetionVideoPlayerComponent extends ConsumerWidget {
                             // Windows releases the open file handle before deletion.
                             await WidgetsBinding.instance.endOfFrame;
                           }
-                          await ref
-                              .read(attachmentRepositoryProvider)
-                              .deleteAttachment(attachmentId);
-                          if (context.mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(content: Text('Video deleted from note')),
-                            );
-                          }
+                          await attachmentRepo.deleteAttachment(attachmentId);
+                          messenger?.showSnackBar(
+                            const SnackBar(
+                              content: Text('Video deleted from note'),
+                            ),
+                          );
                         }
                       },
                       itemBuilder: (context) => [

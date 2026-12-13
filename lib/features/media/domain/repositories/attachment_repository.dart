@@ -36,6 +36,18 @@ abstract class AttachmentRepository {
     String? localPath,
   });
 
+  /// Soft-deletes active attachments whose owning block was deleted or whose
+  /// page cover reference was removed, enqueues sync tombstones (preserving
+  /// `driveFileId` for remote cleanup), and deletes unreferenced local files.
+  Future<void> reconcileDeletedBlockAttachments();
+
+  /// Retrieves soft-deleted attachments that still have a remote `driveFileId`
+  /// and are not shared by any non-deleted attachment row.
+  Future<List<Attachment>> getPendingRemoteDeletions();
+
+  /// Clears `driveFileId` after the remote file has been deleted from Drive.
+  Future<void> clearDriveFileId(String id);
+
   /// Retrieves all attachments that are pending upload or failed.
   Future<List<Attachment>> getPendingUploads();
 

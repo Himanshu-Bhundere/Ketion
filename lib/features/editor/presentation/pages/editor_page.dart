@@ -6,6 +6,7 @@ import '../../../../core/router/routes.dart';
 import '../../../../core/utils/result.dart';
 import '../../../pages/domain/entities/page.dart' as entity;
 import '../../../pages/presentation/providers/page_providers.dart';
+import '../../../media/data/repositories/attachment_repository_impl.dart';
 import '../widgets/ketion_editor_host.dart';
 import '../widgets/editor_top_bar.dart';
 import '../../domain/models/editor_open_target.dart';
@@ -157,6 +158,13 @@ class _EditorPageState extends ConsumerState<EditorPage> {
       }
 
       await _editorHostKey.currentState?.flush();
+
+      // Reconcile media blocks deleted via Backspace/Delete key when exiting the note.
+      try {
+        await ref
+            .read(attachmentRepositoryProvider)
+            .reconcileDeletedBlockAttachments();
+      } catch (_) {}
 
       if (!context.mounted) return;
 

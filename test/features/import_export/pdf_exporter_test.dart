@@ -30,6 +30,15 @@ class FakeAttachmentRepository implements AttachmentRepository {
   Future<void> garbageCollectOrphanedFiles() async {}
 
   @override
+  Future<void> reconcileDeletedBlockAttachments() async {}
+
+  @override
+  Future<List<Attachment>> getPendingRemoteDeletions() async => [];
+
+  @override
+  Future<void> clearDriveFileId(String id) async {}
+
+  @override
   Future<List<Attachment>> getAttachmentsForPage(String pageId) async => [];
 
   @override

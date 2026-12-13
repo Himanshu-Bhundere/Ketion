@@ -270,9 +270,15 @@ class AttachmentSyncServiceImpl implements AttachmentSyncService {
   @override
   Future<void> syncPendingAttachments() async {
     lastSyncUploadedAny = false;
+    try {
+      await _repository.reconcileDeletedBlockAttachments();
+    } catch (_) {}
+
     final pendingUploads = await _repository.getPendingUploads();
     final pendingDownloads = await _repository.getPendingDownloads();
-    final total = pendingUploads.length + pendingDownloads.length;
+    final pendingDeletions = await _repository.getPendingRemoteDeletions();
+    final total =
+        pendingUploads.length + pendingDownloads.length + pendingDeletions.length;
     var done = 0;
     _batchDone = 0;
     _batchTotal = total;
@@ -299,6 +305,24 @@ class AttachmentSyncServiceImpl implements AttachmentSyncService {
           await downloadAttachment(attachment);
         } catch (e) {
           // Log or handle individual download failure, continue with others
+        } finally {
+          done++;
+          _batchDone = done;
+          _onBatchProgress?.call(done, total);
+        }
+      }
+
+      for (final attachment in pendingDeletions) {
+        try {
+          final driveFileId = attachment.driveFileId;
+          if (driveFileId != null && driveFileId.isNotEmpty) {
+            final res = await _syncProvider.deleteAttachment(driveFileId);
+            if (res.isSuccess) {
+              await _repository.clearDriveFileId(attachment.id);
+            }
+          }
+        } catch (e) {
+          // Keep driveFileId so the next sync retries remote deletion.
         } finally {
           done++;
           _batchDone = done;

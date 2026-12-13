@@ -36,6 +36,33 @@ class _FakeAttachmentRepository implements AttachmentRepository {
   }
 
   @override
+  Future<void> reconcileDeletedBlockAttachments() async {}
+
+  @override
+  Future<List<Attachment>> getPendingRemoteDeletions() async {
+    final activeDriveIds = attachments.values
+        .where((a) => !a.deleted && a.driveFileId != null)
+        .map((a) => a.driveFileId!)
+        .toSet();
+    return attachments.values
+        .where(
+          (a) =>
+              a.deleted &&
+              a.driveFileId != null &&
+              !activeDriveIds.contains(a.driveFileId),
+        )
+        .toList();
+  }
+
+  @override
+  Future<void> clearDriveFileId(String id) async {
+    final current = attachments[id];
+    if (current != null) {
+      attachments[id] = current.copyWith(driveFileId: null);
+    }
+  }
+
+  @override
   Future<List<Attachment>> getPendingUploads() async {
     return attachments.values
         .where(
@@ -47,6 +74,9 @@ class _FakeAttachmentRepository implements AttachmentRepository {
         )
         .toList();
   }
+
+  @override
+  Future<List<Attachment>> getPendingDownloads() async => [];
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -85,6 +115,14 @@ class _FakeSyncProvider implements SyncProvider {
     }
 
     return const Success('drive-file-id-123');
+  }
+
+  final List<String> deletedRemoteFileIds = [];
+
+  @override
+  Future<Result<void>> deleteAttachment(String remoteFileId) async {
+    deletedRemoteFileIds.add(remoteFileId);
+    return const Success(null);
   }
 
   @override
@@ -198,6 +236,27 @@ void main() {
       final pending = await repository.getPendingUploads();
       final ids = pending.map((a) => a.id).toList();
       expect(ids, contains('att-interrupted'));
+    });
+
+    test('syncPendingAttachments deletes remote Drive files for soft-deleted attachments and clears driveFileId', () async {
+      repository.attachments.clear();
+      repository.attachments['att-deleted'] = testAttachment.copyWith(
+        id: 'att-deleted',
+        deleted: true,
+        driveFileId: 'drive-to-delete-1',
+        uploadStatus: AttachmentUploadStatus.uploaded,
+      );
+
+      final service = AttachmentSyncServiceImpl(
+        repository,
+        syncProvider,
+        storageService,
+      );
+
+      await service.syncPendingAttachments();
+
+      expect(syncProvider.deletedRemoteFileIds, ['drive-to-delete-1']);
+      expect(repository.attachments['att-deleted']?.driveFileId, isNull);
     });
   });
 }

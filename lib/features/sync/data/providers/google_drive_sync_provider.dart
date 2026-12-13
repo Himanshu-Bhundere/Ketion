@@ -296,6 +296,28 @@ class GoogleDriveSyncProvider implements SyncProvider {
   }
 
   @override
+  Future<Result<void>> deleteAttachment(String remoteFileId) async {
+    if (_driveApi == null) {
+      return const Error(SyncFailure('Drive API not initialized'));
+    }
+    if (remoteFileId.isEmpty) {
+      return const Success(null);
+    }
+    try {
+      await _driveApi!.files.delete(remoteFileId);
+      return const Success(null);
+    } on drive.DetailedApiRequestError catch (e) {
+      // Already deleted remotely on another device or manually in Drive.
+      if (e.status == 404) {
+        return const Success(null);
+      }
+      return Error(_classifyError('Failed to delete attachment', e));
+    } catch (e) {
+      return Error(_classifyError('Failed to delete attachment', e));
+    }
+  }
+
+  @override
   Future<Result<void>> uploadChanges(
     String batchId,
     Map<String, dynamic> payload,

@@ -203,6 +203,11 @@ class FakeSyncProvider implements SyncProvider {
   }
 
   @override
+  Future<Result<void>> deleteAttachment(String remoteFileId) async {
+    return const Success(null);
+  }
+
+  @override
   Future<Result<Map<String, dynamic>>> getAvailableStorage() async {
     return const Success({'limit': 1000, 'usage': 500});
   }

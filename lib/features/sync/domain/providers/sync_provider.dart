@@ -34,6 +34,9 @@ abstract class SyncProvider {
     String destinationPath,
   );
 
+  /// Delete an attachment from remote storage (idempotent if already removed).
+  Future<Result<void>> deleteAttachment(String remoteFileId);
+
   /// Upload metadata/changes (in a batch)
   Future<Result<void>> uploadChanges(
     String batchId,

@@ -124,10 +124,21 @@ class _KetionImageComponentState extends ConsumerState<KetionImageComponent> {
         }
 
         final pathAsync = ref.watch(attachmentPathProvider(attachment));
+        final downloadProgress =
+            ref.watch(attachmentDownloadProgressProvider(attachmentId));
         return pathAsync.when(
           data: (localPath) {
             if (localPath == null || localPath.isEmpty) {
-              return _buildPlaceholder(context, 'Image file not found.');
+              return AttachmentDownloadPlaceholder(
+                attachment: attachment,
+                downloadProgress: downloadProgress,
+                isVideo: false,
+                onRetryDownload: () {
+                  ref
+                      .read(attachmentSyncServiceProvider)
+                      .downloadAttachment(attachment);
+                },
+              );
             }
 
             final progress = ref.watch(attachmentUploadProgressProvider(attachmentId));

@@ -33,6 +33,8 @@ class KetionVideoPlayerComponent extends ConsumerWidget {
 
     final attachmentAsync = ref.watch(attachmentProvider(attachmentId));
     final progress = ref.watch(attachmentUploadProgressProvider(attachmentId));
+    final downloadProgress =
+        ref.watch(attachmentDownloadProgressProvider(attachmentId));
 
     return attachmentAsync.when(
       data: (attachment) {
@@ -48,9 +50,15 @@ class KetionVideoPlayerComponent extends ConsumerWidget {
         return pathAsync.when(
           data: (localPath) {
             if (localPath == null || localPath.isEmpty) {
-              return const SizedBox(
-                height: 200,
-                child: Center(child: Text('Video file not available locally')),
+              return AttachmentDownloadPlaceholder(
+                attachment: attachment,
+                downloadProgress: downloadProgress,
+                isVideo: true,
+                onRetryDownload: () {
+                  ref
+                      .read(attachmentSyncServiceProvider)
+                      .downloadAttachment(attachment);
+                },
               );
             }
 

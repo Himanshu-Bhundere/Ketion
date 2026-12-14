@@ -75,13 +75,21 @@ class _VideoBlockWidgetState extends ConsumerState<VideoBlockWidget> {
         }
 
         final pathAsync = ref.watch(attachmentPathProvider(attachment));
+        final downloadProgress =
+            ref.watch(attachmentDownloadProgressProvider(attachment.id));
 
         return pathAsync.when(
           data: (localPath) {
             if (localPath == null || localPath.isEmpty) {
-              return const SizedBox(
-                height: 200,
-                child: Center(child: Text('Video file not available locally')),
+              return AttachmentDownloadPlaceholder(
+                attachment: attachment,
+                downloadProgress: downloadProgress,
+                isVideo: true,
+                onRetryDownload: () {
+                  ref
+                      .read(attachmentSyncServiceProvider)
+                      .downloadAttachment(attachment);
+                },
               );
             }
 

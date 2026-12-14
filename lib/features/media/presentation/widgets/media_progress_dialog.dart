@@ -258,3 +258,116 @@ class AttachmentUploadProgressOverlay extends StatelessWidget {
     return const SizedBox.shrink();
   }
 }
+
+/// Placeholder displayed when a remote attachment exists in Drive
+/// (`driveFileId != null`) but has not finished downloading to local storage.
+class AttachmentDownloadPlaceholder extends StatelessWidget {
+  final Attachment attachment;
+  final double? downloadProgress;
+  final bool isVideo;
+  final VoidCallback onRetryDownload;
+
+  const AttachmentDownloadPlaceholder({
+    super.key,
+    required this.attachment,
+    required this.downloadProgress,
+    required this.onRetryDownload,
+    this.isVideo = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final hasRemote =
+        attachment.driveFileId != null && attachment.driveFileId!.isNotEmpty;
+    final mediaLabel = isVideo ? 'video' : 'image';
+
+    if (!hasRemote) {
+      return Container(
+        height: isVideo ? 200 : 100,
+        margin: const EdgeInsets.symmetric(vertical: 8.0),
+        decoration: BoxDecoration(
+          color: theme.brightness == Brightness.dark
+              ? Colors.grey.shade900
+              : Colors.grey.shade200,
+          borderRadius: BorderRadius.circular(8.0),
+        ),
+        child: Center(
+          child: Text(
+            isVideo
+                ? 'Video file not available locally'
+                : 'Image file not found.',
+            style: const TextStyle(color: Colors.grey),
+          ),
+        ),
+      );
+    }
+
+    final isDownloading = downloadProgress != null;
+    final failed = !isDownloading &&
+        attachment.uploadStatus == AttachmentUploadStatus.failed;
+    final pct = downloadProgress != null
+        ? (downloadProgress!.clamp(0.0, 1.0) * 100).round()
+        : null;
+    final title = isDownloading
+        ? 'Downloading $mediaLabel... ${pct != null && pct > 0 ? '$pct%' : ''}'.trim()
+        : failed
+            ? 'Failed to download $mediaLabel'
+            : 'Waiting to download $mediaLabel...';
+    final barValue = (downloadProgress != null && downloadProgress! > 0)
+        ? downloadProgress!.clamp(0.0, 1.0)
+        : null;
+
+    return Container(
+      height: isVideo ? 200 : 120,
+      margin: const EdgeInsets.symmetric(vertical: 8.0),
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+      decoration: BoxDecoration(
+        color: theme.brightness == Brightness.dark
+            ? Colors.grey.shade900
+            : Colors.grey.shade200,
+        borderRadius: BorderRadius.circular(8.0),
+      ),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 320),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                failed
+                    ? Icons.error_outline
+                    : Icons.cloud_download_outlined,
+                size: 28,
+                color: failed
+                    ? theme.colorScheme.error
+                    : theme.colorScheme.primary,
+              ),
+              const SizedBox(height: 8),
+              Text(
+                title,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  fontWeight: FontWeight.w600,
+                ),
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 8),
+              if (!failed)
+                LinearProgressIndicator(
+                  value: barValue,
+                  minHeight: 5,
+                  borderRadius: BorderRadius.circular(3),
+                )
+              else
+                TextButton.icon(
+                  onPressed: onRetryDownload,
+                  icon: const Icon(Icons.refresh, size: 16),
+                  label: const Text('Retry download'),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

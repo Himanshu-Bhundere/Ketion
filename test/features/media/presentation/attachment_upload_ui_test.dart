@@ -287,5 +287,47 @@ void main() {
       await tester.pump();
       expect(fakeSyncService.retriedAttachment?.id, 'vid-2');
     });
+
+    testWidgets('Video displays live download progress when not yet saved locally', (tester) async {
+      final remoteVideo = Attachment(
+        id: 'vid-dl',
+        blockId: 'b-3',
+        driveFileId: 'drive-vid-3',
+        localPath: null,
+        mimeType: 'video/mp4',
+        checksumSha256: 'hash-3',
+        fileSize: 8192,
+        uploadStatus: AttachmentUploadStatus.uploaded,
+        createdAt: DateTime.now(),
+        updatedAt: DateTime.now(),
+        version: 1,
+        deleted: false,
+        isPinnedOffline: false,
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            attachmentProvider('vid-dl').overrideWith((ref) => Future.value(remoteVideo)),
+            attachmentPathProvider(remoteVideo).overrideWith((ref) => Future.value('')),
+            attachmentDownloadProgressProvider('vid-dl').overrideWith((ref) => 0.6),
+            attachmentSyncServiceProvider.overrideWithValue(fakeSyncService),
+          ],
+          child: const MaterialApp(
+            home: Scaffold(
+              body: KetionVideoPlayerComponent(
+                attachmentId: 'vid-dl',
+                nodeId: 'node-vid-dl',
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.text('Downloading video... 60%'), findsOneWidget);
+      expect(find.byType(LinearProgressIndicator), findsOneWidget);
+    });
   });
 }

@@ -74,13 +74,21 @@ class _ImageBlockWidgetState extends ConsumerState<ImageBlockWidget> {
         }
 
         final pathAsync = ref.watch(attachmentPathProvider(attachment));
+        final downloadProgress =
+            ref.watch(attachmentDownloadProgressProvider(attachment.id));
 
         return pathAsync.when(
           data: (localPath) {
             if (localPath == null || localPath.isEmpty) {
-              return const SizedBox(
-                height: 100,
-                child: Center(child: Text('Image file not found')),
+              return AttachmentDownloadPlaceholder(
+                attachment: attachment,
+                downloadProgress: downloadProgress,
+                isVideo: false,
+                onRetryDownload: () {
+                  ref
+                      .read(attachmentSyncServiceProvider)
+                      .downloadAttachment(attachment);
+                },
               );
             }
 

@@ -118,7 +118,18 @@ final syncNowUseCaseProvider = Provider<SyncNowUseCase>((ref) {
     onProgressChanged: (id, progress) {
       ref.read(attachmentUploadProgressProvider(id).notifier).state = progress;
     },
-    onBatchFileProgress: (id, label, progress, done, total) {
+    onDownloadProgressChanged: (id, progress) {
+      ref.read(attachmentDownloadProgressProvider(id).notifier).state =
+          progress;
+    },
+    onBatchFileProgress: (
+      id,
+      label,
+      progress,
+      done,
+      total, {
+      bool isDownload = false,
+    }) {
       final current = Map<String, ActiveAttachmentUpload>.from(
         ref.read(activeAttachmentUploadsProvider),
       );
@@ -129,6 +140,7 @@ final syncNowUseCaseProvider = Provider<SyncNowUseCase>((ref) {
           id: id,
           label: label,
           progress: progress,
+          isDownload: isDownload,
         );
       }
       ref.read(activeAttachmentUploadsProvider.notifier).state = current;

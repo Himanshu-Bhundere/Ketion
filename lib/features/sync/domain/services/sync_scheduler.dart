@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/widgets.dart';
+import 'package:ketion/core/errors/failures.dart';
 import 'package:ketion/core/services/background_sync_scheduler.dart';
 import 'package:ketion/core/services/connectivity_service.dart';
 import 'package:ketion/core/utils/logger.dart';
@@ -110,6 +111,11 @@ class SyncScheduler with WidgetsBindingObserver {
 
     if (!_syncMutex.tryAcquire()) {
       appLogger.w('Sync skipped: A sync operation is already in progress.');
+      if (force) {
+        return const Error(
+          SyncFailure('Sync already in progress. Please wait for it to finish.'),
+        );
+      }
       return const Success(null);
     }
 

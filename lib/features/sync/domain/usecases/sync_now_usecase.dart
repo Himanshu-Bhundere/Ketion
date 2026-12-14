@@ -1,3 +1,4 @@
+import 'package:ketion/core/errors/failures.dart';
 import 'package:ketion/core/utils/result.dart';
 import 'package:ketion/features/media/data/services/attachment_sync_service_impl.dart';
 import 'package:ketion/features/media/domain/services/attachment_sync_service.dart';
@@ -22,7 +23,7 @@ class SyncNowUseCase {
     final result = await repository.syncNow();
     if (result is Success) {
       // Refresh UI providers immediately so synced notes appear on Home/Notes
-      // without waiting for large attachment transfers to finish.
+      // showing live download progress while remote media transfers finish.
       onDataSynced?.call();
 
       onProgress?.call(0.86, 'Syncing attachments...');
@@ -33,11 +34,27 @@ class SyncNowUseCase {
         await onCleanupOrphans?.call();
       } catch (_) {}
 
+      final impl = attachmentSyncService is AttachmentSyncServiceImpl
+          ? attachmentSyncService as AttachmentSyncServiceImpl
+          : null;
+
+      // Do not report sync success until every remote attachment is saved locally.
+      if (impl != null && impl.lastFailedDownloads > 0) {
+        onDataSynced?.call();
+        final count = impl.lastFailedDownloads;
+        final detail = impl.lastDownloadError;
+        return Error(
+          SyncFailure(
+            detail != null && detail.isNotEmpty
+                ? 'Failed to download $count attachment(s): $detail'
+                : 'Failed to download $count attachment(s). Please retry sync.',
+          ),
+        );
+      }
+
       // Push newly assigned driveFileIds in the same sync cycle so other
       // devices can download uploaded attachments without waiting for another sync.
-      if (attachmentSyncService is AttachmentSyncServiceImpl &&
-          (attachmentSyncService as AttachmentSyncServiceImpl)
-              .lastSyncUploadedAny) {
+      if (impl != null && impl.lastSyncUploadedAny) {
         onProgress?.call(0.98, 'Finalizing attachment metadata...');
         final followUp = await repository.syncNow();
         onDataSynced?.call();

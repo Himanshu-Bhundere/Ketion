@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:io' as io;
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ketion/core/errors/failures.dart';
 import 'package:ketion/core/utils/result.dart';
@@ -8,6 +10,8 @@ import 'package:ketion/features/media/domain/repositories/attachment_repository.
 import 'package:ketion/features/media/data/services/attachment_storage_service.dart';
 import 'package:ketion/features/media/data/services/attachment_sync_service_impl.dart';
 import 'package:ketion/features/sync/domain/providers/sync_provider.dart';
+import 'package:ketion/features/sync/domain/repositories/sync_engine_repository.dart';
+import 'package:ketion/features/sync/domain/usecases/sync_now_usecase.dart';
 
 class _FakeAttachmentRepository implements AttachmentRepository {
   final Map<String, Attachment> attachments = {};
@@ -76,7 +80,13 @@ class _FakeAttachmentRepository implements AttachmentRepository {
   }
 
   @override
-  Future<List<Attachment>> getPendingDownloads() async => [];
+  Future<List<Attachment>> getPendingDownloads() async {
+    return attachments.values
+        .where(
+          (a) => !a.deleted && a.driveFileId != null && a.localPath == null,
+        )
+        .toList();
+  }
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -118,6 +128,25 @@ class _FakeSyncProvider implements SyncProvider {
   }
 
   final List<String> deletedRemoteFileIds = [];
+  bool shouldFailDownload = false;
+
+  @override
+  Future<Result<void>> downloadAttachment(
+    String remoteFileId,
+    String destinationPath, {
+    int? expectedSize,
+    void Function(double progress)? onProgress,
+  }) async {
+    onProgress?.call(0.0);
+    onProgress?.call(0.5);
+    if (shouldFailDownload) {
+      return const Error(SyncFailure('Simulated download failure'));
+    }
+    final file = io.File(destinationPath);
+    await file.writeAsBytes(const [1, 2, 3, 4]);
+    onProgress?.call(1.0);
+    return const Success(null);
+  }
 
   @override
   Future<Result<void>> deleteAttachment(String remoteFileId) async {
@@ -129,7 +158,30 @@ class _FakeSyncProvider implements SyncProvider {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-class _FakeStorageService extends Fake implements AttachmentStorageService {}
+class _FakeSyncEngineRepository implements SyncEngineRepository {
+  @override
+  Future<Result<void>> syncNow() async => const Success(null);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _FakeStorageService extends Fake implements AttachmentStorageService {
+  @override
+  Future<StorageAttachmentResult> saveAttachment(
+    PlatformFile sourceFile, {
+    bool generateThumbnail = false,
+    bool compressImage = true,
+    void Function(double progress, String stage)? onProgress,
+  }) async {
+    onProgress?.call(0.5, 'Saving');
+    onProgress?.call(1.0, 'Saved');
+    return const StorageAttachmentResult(
+      relativePath: 'ab/downloaded.mp4',
+      hash: 'sha256-hash',
+    );
+  }
+}
 
 void main() {
   group('Attachment Upload Progress & Recovery Tests', () {
@@ -257,6 +309,65 @@ void main() {
 
       expect(syncProvider.deletedRemoteFileIds, ['drive-to-delete-1']);
       expect(repository.attachments['att-deleted']?.driveFileId, isNull);
+    });
+
+    test('downloadAttachment emits progress updates and succeeds when file is saved locally', () async {
+      final downloadProgress = <double?>[];
+      final remoteVideo = testAttachment.copyWith(
+        id: 'att-dl-ok',
+        localPath: null,
+        driveFileId: 'drive-vid-1',
+        mimeType: 'video/mp4',
+        checksumSha256: 'sha256-hash',
+        uploadStatus: AttachmentUploadStatus.uploaded,
+      );
+      repository.attachments[remoteVideo.id] = remoteVideo;
+
+      final service = AttachmentSyncServiceImpl(
+        repository,
+        syncProvider,
+        storageService,
+        onDownloadProgressChanged: (id, progress) {
+          downloadProgress.add(progress);
+        },
+      );
+
+      await service.downloadAttachment(remoteVideo);
+
+      expect(service.lastFailedDownloads, 0);
+      expect(downloadProgress.first, 0.0);
+      expect(downloadProgress.any((p) => p != null && p > 0.0 && p < 1.0), isTrue);
+      expect(downloadProgress, contains(1.0));
+      expect(downloadProgress.last, isNull);
+      expect(repository.attachments['att-dl-ok']?.localPath, 'ab/downloaded.mp4');
+    });
+
+    test('SyncNowUseCase returns Error instead of Success when an attachment download fails', () async {
+      syncProvider.shouldFailDownload = true;
+      repository.attachments.clear();
+      repository.attachments['att-dl-fail'] = testAttachment.copyWith(
+        id: 'att-dl-fail',
+        localPath: null,
+        driveFileId: 'drive-vid-fail',
+        mimeType: 'video/mp4',
+        uploadStatus: AttachmentUploadStatus.uploaded,
+      );
+
+      final service = AttachmentSyncServiceImpl(
+        repository,
+        syncProvider,
+        storageService,
+      );
+      final useCase = SyncNowUseCase(_FakeSyncEngineRepository(), service);
+
+      final res = await useCase();
+
+      expect(res.isError, isTrue);
+      expect(service.lastFailedDownloads, 1);
+      expect(
+        repository.attachments['att-dl-fail']?.uploadStatus,
+        AttachmentUploadStatus.failed,
+      );
     });
   });
 }

@@ -259,8 +259,10 @@ class GoogleDriveSyncProvider implements SyncProvider {
   @override
   Future<Result<void>> downloadAttachment(
     String remoteFileId,
-    String destinationPath,
-  ) async {
+    String destinationPath, {
+    int? expectedSize,
+    void Function(double progress)? onProgress,
+  }) async {
     if (_driveApi == null) {
       return const Error(SyncFailure('Drive API not initialized'));
     }
@@ -281,9 +283,33 @@ class GoogleDriveSyncProvider implements SyncProvider {
       file = io.File(destinationPath);
       await file.parent.create(recursive: true);
       sink = file.openWrite();
-      await media.stream.pipe(sink);
+
+      final totalBytes = media.length ?? expectedSize ?? 0;
+      var bytesReceived = 0;
+      double lastProgress = -1.0;
+      DateTime lastProgressEmit = DateTime.fromMillisecondsSinceEpoch(0);
+      onProgress?.call(0.0);
+
+      await for (final chunk in media.stream) {
+        sink.add(chunk);
+        bytesReceived += chunk.length;
+        if (totalBytes > 0) {
+          final progress = (bytesReceived / totalBytes).clamp(0.0, 1.0);
+          final now = DateTime.now();
+          if (progress == 1.0 ||
+              progress - lastProgress >= 0.01 ||
+              now.difference(lastProgressEmit).inMilliseconds >= 100) {
+            lastProgress = progress;
+            lastProgressEmit = now;
+            onProgress?.call(progress);
+          }
+        }
+      }
+
+      await sink.flush();
       await sink.close();
       sink = null;
+      onProgress?.call(1.0);
 
       return const Success(null);
     } catch (e) {

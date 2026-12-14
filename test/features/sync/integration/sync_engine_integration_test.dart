@@ -197,8 +197,10 @@ class FakeSyncProvider implements SyncProvider {
   @override
   Future<Result<void>> downloadAttachment(
     String remoteFileId,
-    String destinationPath,
-  ) async {
+    String destinationPath, {
+    int? expectedSize,
+    void Function(double progress)? onProgress,
+  }) async {
     return const Success(null);
   }
 

@@ -31,8 +31,10 @@ abstract class SyncProvider {
   /// Download an attachment from remote storage
   Future<Result<void>> downloadAttachment(
     String remoteFileId,
-    String destinationPath,
-  );
+    String destinationPath, {
+    int? expectedSize,
+    void Function(double progress)? onProgress,
+  });
 
   /// Delete an attachment from remote storage (idempotent if already removed).
   Future<Result<void>> deleteAttachment(String remoteFileId);

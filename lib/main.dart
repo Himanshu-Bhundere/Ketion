@@ -533,7 +533,9 @@ class _KetionAppState extends ConsumerState<KetionApp>
                                       Row(
                                         children: [
                                           Icon(
-                                            Icons.cloud_upload_outlined,
+                                            currentUpload.isDownload
+                                                ? Icons.cloud_download_outlined
+                                                : Icons.cloud_upload_outlined,
                                             size: 16,
                                             color: Theme.of(context)
                                                 .colorScheme

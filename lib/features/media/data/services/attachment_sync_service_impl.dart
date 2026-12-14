@@ -20,11 +20,20 @@ class AttachmentSyncServiceImpl implements AttachmentSyncService {
   final Set<String> _cancelledIds = {};
   final Map<String, void Function(double progress)> _progressListeners = {};
   final void Function(String id, double? progress)? _onProgressChanged;
+  final void Function(String id, double? progress)? _onDownloadProgressChanged;
   final void Function(String id)? _onStatusChanged;
   final void Function(int done, int total)? _onBatchProgress;
-  final void Function(String id, String label, double? progress, int done, int total)?
-      _onBatchFileProgress;
+  final void Function(
+    String id,
+    String label,
+    double? progress,
+    int done,
+    int total, {
+    bool isDownload,
+  })? _onBatchFileProgress;
   bool lastSyncUploadedAny = false;
+  int lastFailedDownloads = 0;
+  String? lastDownloadError;
   int _batchDone = 0;
   int _batchTotal = 0;
 
@@ -33,11 +42,19 @@ class AttachmentSyncServiceImpl implements AttachmentSyncService {
     this._syncProvider,
     this._storageService, {
     void Function(String id, double? progress)? onProgressChanged,
+    void Function(String id, double? progress)? onDownloadProgressChanged,
     void Function(String id)? onStatusChanged,
     void Function(int done, int total)? onBatchProgress,
-    void Function(String id, String label, double? progress, int done, int total)?
-        onBatchFileProgress,
+    void Function(
+      String id,
+      String label,
+      double? progress,
+      int done,
+      int total, {
+      bool isDownload,
+    })? onBatchFileProgress,
   })  : _onProgressChanged = onProgressChanged,
+        _onDownloadProgressChanged = onDownloadProgressChanged,
         _onStatusChanged = onStatusChanged,
         _onBatchProgress = onBatchProgress,
         _onBatchFileProgress = onBatchFileProgress;
@@ -143,6 +160,15 @@ class AttachmentSyncServiceImpl implements AttachmentSyncService {
     return 'Uploading file';
   }
 
+  String _downloadLabelForMime(String mimeType) {
+    final lower = mimeType.toLowerCase();
+    if (lower.startsWith('video/')) return 'Downloading video';
+    if (lower.startsWith('image/')) return 'Downloading image';
+    if (lower.startsWith('audio/')) return 'Downloading audio';
+    if (lower == 'application/pdf') return 'Downloading PDF';
+    return 'Downloading file';
+  }
+
   String _extensionForMimeType(String mimeType) {
     final normalized = mimeType.toLowerCase().split(';').first.trim();
     switch (normalized) {
@@ -187,6 +213,18 @@ class AttachmentSyncServiceImpl implements AttachmentSyncService {
       );
     }
 
+    final id = attachment.id;
+    final label = _downloadLabelForMime(attachment.mimeType);
+    _onDownloadProgressChanged?.call(id, 0.0);
+    _onBatchFileProgress?.call(
+      id,
+      label,
+      0.0,
+      _batchDone,
+      _batchTotal,
+      isDownload: true,
+    );
+
     final ext = _extensionForMimeType(attachment.mimeType);
     final fileName =
         ext.isNotEmpty ? '${attachment.id}_download.$ext' : '${attachment.id}_download';
@@ -195,71 +233,129 @@ class AttachmentSyncServiceImpl implements AttachmentSyncService {
     final tempDir = io.Directory.systemTemp;
     final tempFile = io.File('${tempDir.path}/$fileName');
 
-    final result = await _syncProvider.downloadAttachment(
-      attachment.driveFileId!,
-      tempFile.path,
-    );
+    try {
+      final result = await _syncProvider.downloadAttachment(
+        attachment.driveFileId!,
+        tempFile.path,
+        expectedSize: attachment.fileSize,
+        onProgress: (progress) {
+          final scaled = (progress.clamp(0.0, 1.0) * 0.90).clamp(0.0, 0.90);
+          _onDownloadProgressChanged?.call(id, scaled);
+          _onBatchFileProgress?.call(
+            id,
+            label,
+            scaled,
+            _batchDone,
+            _batchTotal,
+            isDownload: true,
+          );
+        },
+      );
 
-    await result.fold(
-      (_) async {
-        final platformFile = PlatformFile(
-          name: fileName,
-          size: await tempFile.length(),
-          path: tempFile.path,
-        );
+      await result.fold(
+        (_) async {
+          _onDownloadProgressChanged?.call(id, 0.92);
+          _onBatchFileProgress?.call(
+            id,
+            label,
+            0.92,
+            _batchDone,
+            _batchTotal,
+            isDownload: true,
+          );
 
-        // Save exact downloaded bytes without re-compression or duplicate thumbnails so SHA-256 matches.
-        final saveResult = await _storageService.saveAttachment(
-          platformFile,
-          generateThumbnail: false,
-          compressImage: false,
-        );
-        final localPath = saveResult.$1;
-        final downloadedHash = saveResult.$3;
+          final platformFile = PlatformFile(
+            name: fileName,
+            size: await tempFile.length(),
+            path: tempFile.path,
+          );
 
-        if (attachment.checksumSha256 != null &&
-            downloadedHash != attachment.checksumSha256) {
-          // Checksum mismatch, delete from storage
-          await _storageService.deleteFile(localPath);
-          if (saveResult.$2 != null) {
-            await _storageService.deleteFile(saveResult.$2!);
+          // Save exact downloaded bytes without re-compression or duplicate thumbnails so SHA-256 matches.
+          final saveResult = await _storageService.saveAttachment(
+            platformFile,
+            generateThumbnail: false,
+            compressImage: false,
+            onProgress: (saveProgress, _) {
+              final scaled =
+                  (0.92 + (saveProgress.clamp(0.0, 1.0) * 0.07)).clamp(0.92, 0.99);
+              _onDownloadProgressChanged?.call(id, scaled);
+              _onBatchFileProgress?.call(
+                id,
+                label,
+                scaled,
+                _batchDone,
+                _batchTotal,
+                isDownload: true,
+              );
+            },
+          );
+          final localPath = saveResult.$1;
+          final downloadedHash = saveResult.$3;
+
+          if (attachment.checksumSha256 != null &&
+              downloadedHash != attachment.checksumSha256) {
+            // Checksum mismatch, delete from storage
+            await _storageService.deleteFile(localPath);
+            if (saveResult.$2 != null) {
+              await _storageService.deleteFile(saveResult.$2!);
+            }
+            await _repository.updateAttachmentSyncStatus(
+              attachment.id,
+              AttachmentUploadStatus.failed.value,
+            );
+            lastFailedDownloads++;
+            lastDownloadError =
+                'Checksum mismatch while downloading attachment ${attachment.id}.';
+            return;
           }
-          if (await tempFile.exists()) {
-            await tempFile.delete();
-          }
+
+          // Update repository
+          await _repository.updateAttachmentSyncStatus(
+            attachment.id,
+            AttachmentUploadStatus.uploaded.value,
+            localPath: localPath,
+          );
+          _onDownloadProgressChanged?.call(id, 1.0);
+          _onBatchFileProgress?.call(
+            id,
+            label,
+            1.0,
+            _batchDone,
+            _batchTotal,
+            isDownload: true,
+          );
+        },
+        (failure) async {
+          lastFailedDownloads++;
+          lastDownloadError = failure.message;
           await _repository.updateAttachmentSyncStatus(
             attachment.id,
             AttachmentUploadStatus.failed.value,
           );
-          _onStatusChanged?.call(attachment.id);
-          return;
-        }
-
-        // Clean up temp file
-        if (await tempFile.exists()) {
-          await tempFile.delete();
-        }
-
-        // Update repository
-        await _repository.updateAttachmentSyncStatus(
-          attachment.id,
-          AttachmentUploadStatus.uploaded.value,
-          localPath: localPath,
-        );
-        _onStatusChanged?.call(attachment.id);
-      },
-      (failure) async {
-        // Handle error
-        await _repository.updateAttachmentSyncStatus(
-          attachment.id,
-          AttachmentUploadStatus.failed.value,
-        );
-        if (await tempFile.exists()) {
-          await tempFile.delete();
-        }
-        _onStatusChanged?.call(attachment.id);
-      },
-    );
+        },
+      );
+    } catch (e) {
+      lastFailedDownloads++;
+      lastDownloadError = 'Failed to download attachment: $e';
+      await _repository.updateAttachmentSyncStatus(
+        attachment.id,
+        AttachmentUploadStatus.failed.value,
+      );
+    } finally {
+      if (await tempFile.exists()) {
+        await tempFile.delete().catchError((_) => tempFile);
+      }
+      _onDownloadProgressChanged?.call(id, null);
+      _onBatchFileProgress?.call(
+        id,
+        label,
+        null,
+        _batchDone,
+        _batchTotal,
+        isDownload: true,
+      );
+      _onStatusChanged?.call(id);
+    }
   }
 
   @override
@@ -270,6 +366,8 @@ class AttachmentSyncServiceImpl implements AttachmentSyncService {
   @override
   Future<void> syncPendingAttachments() async {
     lastSyncUploadedAny = false;
+    lastFailedDownloads = 0;
+    lastDownloadError = null;
     try {
       await _repository.reconcileDeletedBlockAttachments();
     } catch (_) {}
@@ -348,7 +446,18 @@ final attachmentSyncServiceProvider = Provider<AttachmentSyncService>((ref) {
     onProgressChanged: (id, progress) {
       ref.read(attachmentUploadProgressProvider(id).notifier).state = progress;
     },
-    onBatchFileProgress: (id, label, progress, done, total) {
+    onDownloadProgressChanged: (id, progress) {
+      ref.read(attachmentDownloadProgressProvider(id).notifier).state =
+          progress;
+    },
+    onBatchFileProgress: (
+      id,
+      label,
+      progress,
+      done,
+      total, {
+      bool isDownload = false,
+    }) {
       final current = Map<String, ActiveAttachmentUpload>.from(
         ref.read(activeAttachmentUploadsProvider),
       );
@@ -359,6 +468,7 @@ final attachmentSyncServiceProvider = Provider<AttachmentSyncService>((ref) {
           id: id,
           label: label,
           progress: progress,
+          isDownload: isDownload,
         );
       }
       ref.read(activeAttachmentUploadsProvider.notifier).state = current;

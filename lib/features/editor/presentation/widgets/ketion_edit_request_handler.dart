@@ -45,6 +45,9 @@ EditRequestHandler createKetionRequestHandler({
   required EditorPersistenceSnapshot snapshot,
   required KetionSuperEditorAdapter adapter,
   void Function(String, KetionReminderNode)? onReminderInserted,
+  bool Function()? isSyncBlocked,
+  void Function(String targetNodeId, {String? caretAnchorNodeId})?
+      onMediaDeleteBlockedBySync,
 }) {
   final persistence = _KetionPersistenceSupport(
     registry: registry,
@@ -118,6 +121,21 @@ EditRequestHandler createKetionRequestHandler({
       }
     }
 
+    // Intercept mobile IME and programmatic Backspace / replace requests on
+    // image, video, audio, PDF, and file blocks so they delete cleanly with
+    // semantic persistence (instead of hitting SuperEditor's BlockNode bug or
+    // bypassing Ketion's delete mutations).
+    final mediaBackspaceCommand = _buildMediaBlockBackspaceCommand(
+      editor,
+      request,
+      persistence,
+      isSyncBlocked: isSyncBlocked,
+      onMediaDeleteBlockedBySync: onMediaDeleteBlockedBySync,
+    );
+    if (mediaBackspaceCommand != null) {
+      return mediaBackspaceCommand;
+    }
+
     // Let all requests pass through to semantic translation
 
     final mutation = _translateRequest(request, registry);
@@ -144,6 +162,300 @@ EditRequestHandler createKetionRequestHandler({
       onReminderInserted: onReminderInserted,
     );
   };
+}
+
+/// Target resolved when Backspace should delete an embedded media/file block.
+class MediaBlockBackspaceTarget {
+  final String targetNodeId;
+  final String? caretAnchorNodeId;
+  final bool forceReplaceWithEmptyParagraph;
+
+  const MediaBlockBackspaceTarget({
+    required this.targetNodeId,
+    this.caretAnchorNodeId,
+    this.forceReplaceWithEmptyParagraph = false,
+  });
+}
+
+/// Returns true when [node] is an embedded media or file block node.
+bool isMediaBlockNode(DocumentNode node) {
+  return node is ImageNode ||
+      node is KetionVideoNode ||
+      node is KetionAudioNode ||
+      node is KetionPdfNode ||
+      node is KetionFileNode;
+}
+
+/// Resolves which media block a Backspace action should delete for [selection],
+/// or returns `null` if standard editing behavior should continue.
+MediaBlockBackspaceTarget? resolveMediaBlockBackspaceTarget(
+  Document document,
+  DocumentSelection? selection, {
+  DocumentNode? explicitNode,
+}) {
+  if (selection == null) {
+    return null;
+  }
+
+  if (!selection.isCollapsed) {
+    if (selection.base.nodeId == selection.extent.nodeId) {
+      final node =
+          explicitNode ?? document.getNodeById(selection.extent.nodeId);
+      if (node != null && isMediaBlockNode(node)) {
+        return MediaBlockBackspaceTarget(targetNodeId: node.id);
+      }
+    }
+    return null;
+  }
+
+  final extentNode =
+      explicitNode ?? document.getNodeById(selection.extent.nodeId);
+  if (extentNode == null) {
+    return null;
+  }
+
+  if (isMediaBlockNode(extentNode)) {
+    final pos = selection.extent.nodeId == extentNode.id
+        ? selection.extent.nodePosition
+        : extentNode.beginningPosition;
+    if (pos is UpstreamDownstreamNodePosition &&
+        pos.affinity == TextAffinity.upstream) {
+      final nodeBefore = document.getNodeBeforeById(extentNode.id);
+      if (nodeBefore != null && isMediaBlockNode(nodeBefore)) {
+        return MediaBlockBackspaceTarget(
+          targetNodeId: nodeBefore.id,
+          caretAnchorNodeId: extentNode.id,
+        );
+      }
+      return null;
+    }
+    return MediaBlockBackspaceTarget(targetNodeId: extentNode.id);
+  }
+
+  if (extentNode is TextNode) {
+    final pos = selection.extent.nodeId == extentNode.id
+        ? selection.extent.nodePosition
+        : extentNode.beginningPosition;
+    if (pos is! TextNodePosition || pos.offset > 0) {
+      return null;
+    }
+
+    if (extentNode is KetionCalloutNode) {
+      return null;
+    }
+    if (extentNode is ListItemNode) {
+      final indent =
+          extentNode.metadata['depth'] as int? ?? extentNode.indent;
+      if (indent > 0 || extentNode.text.isEmpty) {
+        return null;
+      }
+    }
+    if (extentNode is TaskNode) {
+      final indent =
+          extentNode.metadata['depth'] as int? ?? extentNode.indent;
+      if (indent > 0 || extentNode.text.isEmpty) {
+        return null;
+      }
+    }
+    if (extentNode is ParagraphNode) {
+      final depth = extentNode.metadata['depth'] as int? ?? 0;
+      final blockType = extentNode.metadata['blockType'];
+      if (depth > 0 ||
+          (blockType != null && blockType != paragraphAttribution)) {
+        return null;
+      }
+    }
+
+    final nodeBefore = document.getNodeBeforeById(extentNode.id);
+    if (nodeBefore != null && isMediaBlockNode(nodeBefore)) {
+      return MediaBlockBackspaceTarget(
+        targetNodeId: nodeBefore.id,
+        caretAnchorNodeId: extentNode.id,
+      );
+    }
+  }
+
+  return null;
+}
+
+EditCommand? _buildMediaBlockBackspaceCommand(
+  Editor editor,
+  EditRequest request,
+  _KetionPersistenceSupport persistence, {
+  bool Function()? isSyncBlocked,
+  void Function(String targetNodeId, {String? caretAnchorNodeId})?
+      onMediaDeleteBlockedBySync,
+}) {
+  MediaBlockBackspaceTarget? target;
+
+  if (request is ReplaceNodeWithEmptyParagraphWithCaretRequest) {
+    final node = editor.document.getNodeById(request.nodeId);
+    if (node != null && isMediaBlockNode(node)) {
+      target = MediaBlockBackspaceTarget(
+        targetNodeId: node.id,
+        forceReplaceWithEmptyParagraph: true,
+      );
+    }
+  } else if (request is DeleteUpstreamAtBeginningOfNodeRequest) {
+    target = resolveMediaBlockBackspaceTarget(
+      editor.document,
+      editor.composer.selection,
+      explicitNode: request.node,
+    );
+  } else if (request is DeleteUpstreamRequest ||
+      request is DeleteUpstreamCharacterRequest) {
+    target = resolveMediaBlockBackspaceTarget(
+      editor.document,
+      editor.composer.selection,
+    );
+  }
+
+  if (target == null) {
+    return null;
+  }
+
+  if (isSyncBlocked?.call() == true) {
+    onMediaDeleteBlockedBySync?.call(
+      target.targetNodeId,
+      caretAnchorNodeId: target.caretAnchorNodeId,
+    );
+    return _FizzleCommand(reason: 'Sync in progress');
+  }
+
+  persistence.adapter.flushPendingChanges();
+  return _KetionDeleteMediaBlockCommand(
+    targetNodeId: target.targetNodeId,
+    caretAnchorNodeId: target.caretAnchorNodeId,
+    forceReplaceWithEmptyParagraph: target.forceReplaceWithEmptyParagraph,
+    persistence: persistence,
+  );
+}
+
+class _KetionDeleteMediaBlockCommand extends EditCommand {
+  final String targetNodeId;
+  final String? caretAnchorNodeId;
+  final bool forceReplaceWithEmptyParagraph;
+  final _KetionPersistenceSupport persistence;
+
+  const _KetionDeleteMediaBlockCommand({
+    required this.targetNodeId,
+    required this.persistence,
+    this.caretAnchorNodeId,
+    this.forceReplaceWithEmptyParagraph = false,
+  });
+
+  @override
+  HistoryBehavior get historyBehavior => HistoryBehavior.undoable;
+
+  @override
+  void execute(EditContext context, CommandExecutor executor) {
+    final document = persistence.document;
+    final composer = persistence.composer;
+    final registry = persistence.registry;
+
+    final targetNode = document.getNodeById(targetNodeId);
+    if (targetNode == null) return;
+
+    final isSoleNode = document.length <= 1;
+    final shouldInsertParagraph = isSoleNode || forceReplaceWithEmptyParagraph;
+
+    final nodeBefore = document.getNodeBeforeById(targetNodeId);
+    final nodeAfter = document.getNodeAfterById(targetNodeId);
+
+    String? replacementParagraphId;
+    final scopeNodeIds = <String>{targetNodeId};
+    if (shouldInsertParagraph) {
+      replacementParagraphId = Editor.createNodeId();
+      scopeNodeIds.add(replacementParagraphId);
+    }
+
+    final hasMapping = registry.containsNode(targetNodeId);
+
+    persistence.runWithSemanticScope(scopeNodeIds, () {
+      if (shouldInsertParagraph && replacementParagraphId != null) {
+        final placementMetadata = <String, dynamic>{
+          if (targetNode.metadata.containsKey('depth'))
+            'depth': targetNode.metadata['depth'],
+          if (targetNode.metadata.containsKey('parentBlockId'))
+            'parentBlockId': targetNode.metadata['parentBlockId'],
+          if (targetNode.metadata.containsKey('forceRootLevel'))
+            'forceRootLevel': targetNode.metadata['forceRootLevel'],
+        };
+        final replacement = ParagraphNode(
+          id: replacementParagraphId,
+          text: AttributedText(),
+          metadata: placementMetadata,
+        );
+        executor.executeCommand(
+          InsertNodeAfterNodeCommand(
+            existingNodeId: targetNodeId,
+            newNode: replacement,
+          ),
+        );
+        if (!registry.hasSnapshot) {
+          persistence.ensurePendingMapping(replacementParagraphId);
+          persistence.persistMutation(
+            InsertBlockMutation(
+              newNodeId: replacementParagraphId,
+              insertAfterNodeId: targetNodeId,
+            ),
+            executor,
+          );
+        }
+      }
+
+      executor.executeCommand(DeleteNodeCommand(nodeId: targetNodeId));
+
+      if (!registry.hasSnapshot && hasMapping) {
+        persistence.persistMutation(
+          DeleteBlockMutation(nodeId: targetNodeId),
+          executor,
+        );
+      }
+
+      DocumentSelection? nextSelection;
+      if (replacementParagraphId != null) {
+        nextSelection = DocumentSelection.collapsed(
+          position: DocumentPosition(
+            nodeId: replacementParagraphId,
+            nodePosition: const TextNodePosition(offset: 0),
+          ),
+        );
+      } else if (caretAnchorNodeId != null &&
+          document.getNodeById(caretAnchorNodeId!) != null) {
+        final anchor = document.getNodeById(caretAnchorNodeId!)!;
+        nextSelection = DocumentSelection.collapsed(
+          position: DocumentPosition(
+            nodeId: anchor.id,
+            nodePosition: anchor is TextNode
+                ? const TextNodePosition(offset: 0)
+                : anchor.beginningPosition,
+          ),
+        );
+      } else if (nodeBefore != null) {
+        nextSelection = DocumentSelection.collapsed(
+          position: DocumentPosition(
+            nodeId: nodeBefore.id,
+            nodePosition: nodeBefore.endPosition,
+          ),
+        );
+      } else if (nodeAfter != null) {
+        nextSelection = DocumentSelection.collapsed(
+          position: DocumentPosition(
+            nodeId: nodeAfter.id,
+            nodePosition: nodeAfter.beginningPosition,
+          ),
+        );
+      }
+
+      if (nextSelection != null) {
+        composer.setSelectionWithReason(
+          nextSelection,
+          SelectionChangeType.deleteContent,
+        );
+      }
+    });
+  }
 }
 
 /// Handles the IME newline path for a toggle header and toggle body blocks.

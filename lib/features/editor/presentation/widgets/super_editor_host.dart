@@ -44,6 +44,8 @@ import 'package:file_picker/file_picker.dart';
 import 'package:uuid/uuid.dart';
 import '../../../media/data/repositories/attachment_repository_impl.dart';
 import '../../../media/presentation/widgets/media_progress_dialog.dart';
+import '../../../sync/presentation/providers/sync_providers.dart';
+import '../../../sync/presentation/widgets/sync_guard_dialog.dart';
 import '../../../incoming_share/domain/models/incoming_share_item.dart';
 import '../../../incoming_share/presentation/providers/incoming_share_provider.dart';
 import 'depth_wrapping_component_builder.dart';
@@ -90,6 +92,123 @@ class SuperEditorHostState extends ConsumerState<SuperEditorHost> {
   late final EditorPersistenceCoordinator _coordinator;
   late final ScrollController _internalScrollController;
   bool _isInitialized = false;
+  bool _syncGuardDialogOpen = false;
+
+  bool _isSyncBlocked() {
+    return ref.read(syncMutexProvider).isSyncing ||
+        ref.read(syncControllerProvider).status == SyncUiStatus.syncing;
+  }
+
+  Future<void> _handleBlockedMediaDelete(
+    String targetNodeId, {
+    String? caretAnchorNodeId,
+    bool forceReplaceWithEmptyParagraph = false,
+  }) async {
+    if (_syncGuardDialogOpen || !mounted) return;
+    _syncGuardDialogOpen = true;
+    try {
+      final canDelete = await SyncGuardDialog.ensureNotSyncing(
+        context,
+        ref,
+        actionDescription: 'delete this attachment',
+      );
+      if (!canDelete || !mounted || !_isInitialized) return;
+      _deleteMediaNode(
+        targetNodeId,
+        caretAnchorNodeId: caretAnchorNodeId,
+        forceReplaceWithEmptyParagraph: forceReplaceWithEmptyParagraph,
+      );
+    } finally {
+      _syncGuardDialogOpen = false;
+    }
+  }
+
+  void _deleteMediaNode(
+    String targetNodeId, {
+    String? caretAnchorNodeId,
+    bool forceReplaceWithEmptyParagraph = false,
+  }) {
+    final targetNode = _document.getNodeById(targetNodeId);
+    if (targetNode == null || !isMediaBlockNode(targetNode)) return;
+
+    final isSoleNode = _document.length <= 1;
+    final shouldInsertParagraph = isSoleNode || forceReplaceWithEmptyParagraph;
+    final nodeBefore = _document.getNodeBeforeById(targetNodeId);
+    final nodeAfter = _document.getNodeAfterById(targetNodeId);
+
+    final requests = <EditRequest>[];
+    String? replacementParagraphId;
+    if (shouldInsertParagraph) {
+      replacementParagraphId = Editor.createNodeId();
+      final placementMetadata = <String, dynamic>{
+        if (targetNode.metadata.containsKey('depth'))
+          'depth': targetNode.metadata['depth'],
+        if (targetNode.metadata.containsKey('parentBlockId'))
+          'parentBlockId': targetNode.metadata['parentBlockId'],
+        if (targetNode.metadata.containsKey('forceRootLevel'))
+          'forceRootLevel': targetNode.metadata['forceRootLevel'],
+      };
+      requests.add(
+        InsertNodeAfterNodeRequest(
+          existingNodeId: targetNodeId,
+          newNode: ParagraphNode(
+            id: replacementParagraphId,
+            text: AttributedText(),
+            metadata: placementMetadata,
+          ),
+        ),
+      );
+    }
+
+    requests.add(DeleteNodeRequest(nodeId: targetNodeId));
+
+    DocumentSelection? nextSelection;
+    if (replacementParagraphId != null) {
+      nextSelection = DocumentSelection.collapsed(
+        position: DocumentPosition(
+          nodeId: replacementParagraphId,
+          nodePosition: const TextNodePosition(offset: 0),
+        ),
+      );
+    } else if (caretAnchorNodeId != null &&
+        _document.getNodeById(caretAnchorNodeId) != null) {
+      final anchor = _document.getNodeById(caretAnchorNodeId)!;
+      nextSelection = DocumentSelection.collapsed(
+        position: DocumentPosition(
+          nodeId: anchor.id,
+          nodePosition: anchor is TextNode
+              ? const TextNodePosition(offset: 0)
+              : anchor.beginningPosition,
+        ),
+      );
+    } else if (nodeBefore != null) {
+      nextSelection = DocumentSelection.collapsed(
+        position: DocumentPosition(
+          nodeId: nodeBefore.id,
+          nodePosition: nodeBefore.endPosition,
+        ),
+      );
+    } else if (nodeAfter != null) {
+      nextSelection = DocumentSelection.collapsed(
+        position: DocumentPosition(
+          nodeId: nodeAfter.id,
+          nodePosition: nodeAfter.beginningPosition,
+        ),
+      );
+    }
+
+    if (nextSelection != null) {
+      requests.add(
+        ChangeSelectionRequest(
+          nextSelection,
+          SelectionChangeType.deleteContent,
+          SelectionReason.userInteraction,
+        ),
+      );
+    }
+
+    _editor.execute(requests);
+  }
 
   ScrollController get scrollController =>
       widget.scrollController ?? _internalScrollController;
@@ -215,6 +334,15 @@ class SuperEditorHostState extends ConsumerState<SuperEditorHost> {
         coordinator: _coordinator,
         snapshot: snapshot,
         adapter: _adapter,
+        isSyncBlocked: _isSyncBlocked,
+        onMediaDeleteBlockedBySync: (targetNodeId, {caretAnchorNodeId}) {
+          unawaited(
+            _handleBlockedMediaDelete(
+              targetNodeId,
+              caretAnchorNodeId: caretAnchorNodeId,
+            ),
+          );
+        },
         onReminderInserted: (pageId, node) {
           final createReminder = ref.read(createReminderUseCaseProvider);
           final blockId = _adapter.registry.blockIdForNode(node.id);
@@ -1318,6 +1446,49 @@ class SuperEditorHostState extends ConsumerState<SuperEditorHost> {
                     ),
                 splitCalloutWhenEnterPressed,
                 convertCalloutToParagraphWhenBackspacePressed,
+                ({required editContext, required keyEvent}) {
+                  if (!_isInitialized) {
+                    return ExecutionInstruction.continueExecution;
+                  }
+                  if (keyEvent is! KeyDownEvent &&
+                      keyEvent is! KeyRepeatEvent) {
+                    return ExecutionInstruction.continueExecution;
+                  }
+                  if (keyEvent.logicalKey != LogicalKeyboardKey.backspace) {
+                    return ExecutionInstruction.continueExecution;
+                  }
+                  final hw = HardwareKeyboard.instance;
+                  if (hw.isControlPressed ||
+                      hw.isMetaPressed ||
+                      hw.isAltPressed) {
+                    return ExecutionInstruction.continueExecution;
+                  }
+                  final target = resolveMediaBlockBackspaceTarget(
+                    editContext.document,
+                    editContext.composer.selection,
+                  );
+                  if (target == null) {
+                    return ExecutionInstruction.continueExecution;
+                  }
+                  if (_isSyncBlocked()) {
+                    unawaited(
+                      _handleBlockedMediaDelete(
+                        target.targetNodeId,
+                        caretAnchorNodeId: target.caretAnchorNodeId,
+                        forceReplaceWithEmptyParagraph:
+                            target.forceReplaceWithEmptyParagraph,
+                      ),
+                    );
+                    return ExecutionInstruction.haltExecution;
+                  }
+                  _deleteMediaNode(
+                    target.targetNodeId,
+                    caretAnchorNodeId: target.caretAnchorNodeId,
+                    forceReplaceWithEmptyParagraph:
+                        target.forceReplaceWithEmptyParagraph,
+                  );
+                  return ExecutionInstruction.haltExecution;
+                },
                 ...defaultKeyboardActions,
               ],
             ),

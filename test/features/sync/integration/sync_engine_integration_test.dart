@@ -200,6 +200,7 @@ class FakeSyncProvider implements SyncProvider {
     String destinationPath, {
     int? expectedSize,
     void Function(double progress)? onProgress,
+    bool Function()? isCancelled,
   }) async {
     return const Success(null);
   }

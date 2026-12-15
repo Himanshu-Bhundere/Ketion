@@ -136,9 +136,15 @@ class _FakeSyncProvider implements SyncProvider {
     String destinationPath, {
     int? expectedSize,
     void Function(double progress)? onProgress,
+    bool Function()? isCancelled,
   }) async {
     onProgress?.call(0.0);
     onProgress?.call(0.5);
+    if (isCancelled?.call() == true) {
+      return const Error(
+        SyncFailure('Download cancelled by user', isCancelled: true),
+      );
+    }
     if (shouldFailDownload) {
       return const Error(SyncFailure('Simulated download failure'));
     }

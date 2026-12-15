@@ -6,6 +6,7 @@ import '../../../../media/presentation/widgets/media_progress_dialog.dart';
 import '../../../../media/data/repositories/attachment_repository_impl.dart';
 import '../../../../media/data/services/attachment_export_service.dart';
 import '../../../../media/data/services/attachment_sync_service_impl.dart';
+import '../../../../sync/presentation/widgets/sync_guard_dialog.dart';
 import 'ketion_in_frame_player.dart';
 
 class KetionVideoPlayerComponent extends ConsumerWidget {
@@ -106,6 +107,13 @@ class KetionVideoPlayerComponent extends ConsumerWidget {
                             );
                           }
                         } else if (value == 'delete') {
+                          final canDelete =
+                              await SyncGuardDialog.ensureNotSyncing(
+                            context,
+                            ref,
+                            actionDescription: 'delete this video',
+                          );
+                          if (!canDelete || !context.mounted) return;
                           // Capture repo & messenger before DeleteNodeRequest unmounts this widget.
                           final attachmentRepo =
                               ref.read(attachmentRepositoryProvider);

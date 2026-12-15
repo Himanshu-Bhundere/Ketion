@@ -4,6 +4,7 @@ import 'package:ketion/core/theme/app_spacing.dart';
 import 'package:ketion/core/theme/app_typography.dart';
 import 'package:ketion/features/pages/domain/entities/page.dart' as entity;
 import 'package:ketion/features/pages/presentation/providers/page_providers.dart';
+import 'package:ketion/features/sync/presentation/widgets/sync_guard_dialog.dart';
 
 class TrashPage extends ConsumerWidget {
   const TrashPage({super.key});
@@ -71,6 +72,13 @@ class TrashPage extends ConsumerWidget {
     );
 
     if (confirmed == true) {
+      if (!context.mounted) return;
+      final canDelete = await SyncGuardDialog.ensureNotSyncing(
+        context,
+        ref,
+        actionDescription: 'permanently delete this note',
+      );
+      if (!canDelete || !context.mounted) return;
       final repo = ref.read(pageRepositoryProvider);
       final result = await repo.permanentlyDeletePage(page.id);
       result.fold(
@@ -124,6 +132,13 @@ class TrashPage extends ConsumerWidget {
     );
 
     if (confirmed == true) {
+      if (!context.mounted) return;
+      final canEmpty = await SyncGuardDialog.ensureNotSyncing(
+        context,
+        ref,
+        actionDescription: 'empty Trash',
+      );
+      if (!canEmpty || !context.mounted) return;
       final repo = ref.read(pageRepositoryProvider);
       final result = await repo.emptyTrash();
       result.fold(

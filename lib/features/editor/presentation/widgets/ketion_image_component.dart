@@ -9,6 +9,7 @@ import '../../../media/presentation/widgets/media_progress_dialog.dart';
 import '../../../media/data/repositories/attachment_repository_impl.dart';
 import '../../../media/data/services/attachment_export_service.dart';
 import '../../../media/data/services/attachment_sync_service_impl.dart';
+import '../../../sync/presentation/widgets/sync_guard_dialog.dart';
 
 /// Ketion's custom ImageComponentBuilder to handle image attachments.
 /// It uses Riverpod to fetch the local path of the attachment if `imageUrl` is an attachment ID.
@@ -227,6 +228,13 @@ class _KetionImageComponentState extends ConsumerState<KetionImageComponent> {
                                     );
                                   }
                                 } else if (value == 'delete') {
+                                  final canDelete =
+                                      await SyncGuardDialog.ensureNotSyncing(
+                                    context,
+                                    ref,
+                                    actionDescription: 'delete this image',
+                                  );
+                                  if (!canDelete || !context.mounted) return;
                                   // Capture repo & messenger before DeleteNodeRequest unmounts this widget.
                                   final attachmentRepo =
                                       ref.read(attachmentRepositoryProvider);

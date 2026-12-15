@@ -11,6 +11,7 @@ import 'package:ketion/features/reminders/presentation/widgets/alarm_picker_shee
 import 'package:ketion/features/pages/presentation/providers/page_providers.dart';
 import 'package:ketion/features/blocks/presentation/providers/block_providers.dart';
 import 'package:ketion/features/import_export/presentation/providers/import_export_providers.dart';
+import 'package:ketion/features/sync/presentation/widgets/sync_guard_dialog.dart';
 
 class EditorTopBar extends ConsumerWidget implements PreferredSizeWidget {
   final String pageId;
@@ -232,6 +233,12 @@ class EditorTopBar extends ConsumerWidget implements PreferredSizeWidget {
                       }
                       break;
                     case 'move_to_trash':
+                      final canTrash = await SyncGuardDialog.ensureNotSyncing(
+                        context,
+                        ref,
+                        actionDescription: 'move this note to Trash',
+                      );
+                      if (!canTrash || !context.mounted) return;
                       final deleteUseCase = ref.read(deletePageUseCaseProvider);
                       await deleteUseCase(pageId);
                       ref.invalidate(allPagesProvider);

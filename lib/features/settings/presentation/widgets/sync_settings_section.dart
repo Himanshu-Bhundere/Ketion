@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:ketion/core/errors/failures.dart';
 import 'package:ketion/core/utils/result.dart';
 import 'package:ketion/features/settings/domain/models/app_settings_model.dart';
 import 'package:ketion/features/settings/presentation/providers/settings_providers.dart';
@@ -16,10 +17,16 @@ class SyncSettingsSection extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final syncState = ref.watch(syncControllerProvider);
+    final isSyncRunning = ref.watch(isSyncRunningProvider).valueOrNull ?? false;
+    final isSyncActive =
+        syncState.status == SyncUiStatus.syncing || isSyncRunning;
     final syncProgress = ref.watch(syncProgressProvider);
     final pendingCountAsync = ref.watch(pendingSyncCountProvider);
     final pendingCount = pendingCountAsync.valueOrNull ?? 0;
     final theme = Theme.of(context);
+    final showError = syncState.errorMessage != null &&
+        !isSyncActive &&
+        !syncState.errorMessage!.toLowerCase().contains('already in progress');
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -48,27 +55,21 @@ class SyncSettingsSection extends ConsumerWidget {
                 : 'Google Drive Account',
           ),
           subtitle: Text(
-            _buildSubtitle(syncState, syncProgress, pendingCount),
+            _buildSubtitle(syncState, syncProgress, pendingCount, isSyncActive),
           ),
-          trailing: syncState.status == SyncUiStatus.syncing
-              ? Text(
-                  '${syncProgress?.percentage ?? 0}%',
-                  style: theme.textTheme.labelLarge?.copyWith(
-                    color: theme.colorScheme.primary,
-                    fontWeight: FontWeight.bold,
-                  ),
+          trailing: syncState.isAuthenticated
+              ? TextButton(
+                  onPressed:
+                      isSyncActive ? null : () => _handleSignOut(context, ref),
+                  child: const Text('Sign Out'),
                 )
-              : syncState.isAuthenticated
-                  ? TextButton(
-                      onPressed: () => _handleSignOut(context, ref),
-                      child: const Text('Sign Out'),
-                    )
-                  : ElevatedButton(
-                      onPressed: () => _handleSignIn(context, ref),
-                      child: const Text('Sign In'),
-                    ),
+              : ElevatedButton(
+                  onPressed:
+                      isSyncActive ? null : () => _handleSignIn(context, ref),
+                  child: const Text('Sign In'),
+                ),
         ),
-        if (syncState.status == SyncUiStatus.syncing)
+        if (isSyncActive)
           Padding(
             padding: const EdgeInsets.only(
               left: 16.0,
@@ -103,12 +104,24 @@ class SyncSettingsSection extends ConsumerWidget {
                         color: theme.colorScheme.primary,
                       ),
                     ),
+                    const SizedBox(width: 8),
+                    TextButton(
+                      style: TextButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        minimumSize: Size.zero,
+                      ),
+                      onPressed: () {
+                        ref.read(syncControllerProvider.notifier).cancelSync();
+                      },
+                      child: const Text('Stop'),
+                    ),
                   ],
                 ),
               ],
             ),
           ),
-        if (syncState.errorMessage != null)
+        if (showError)
           Padding(
             padding: const EdgeInsets.symmetric(
               horizontal: 16.0,
@@ -175,8 +188,8 @@ class SyncSettingsSection extends ConsumerWidget {
           leading: const Icon(Icons.sync),
           title: const Text('Sync Now'),
           subtitle: const Text('Upload local changes and fetch remote updates'),
-          enabled: syncState.status != SyncUiStatus.syncing,
-          onTap: () => _handleSyncNow(context, ref),
+          enabled: !isSyncActive,
+          onTap: isSyncActive ? null : () => _handleSyncNow(context, ref),
         ),
         ListTile(
           leading: const Icon(Icons.cloud_download_outlined),
@@ -184,9 +197,10 @@ class SyncSettingsSection extends ConsumerWidget {
           subtitle: const Text(
             'Re-scan Google Drive history for missed changes',
           ),
-          enabled: syncState.isAuthenticated &&
-              syncState.status != SyncUiStatus.syncing,
-          onTap: () => _handleFullResync(context, ref),
+          enabled: syncState.isAuthenticated && !isSyncActive,
+          onTap: syncState.isAuthenticated && !isSyncActive
+              ? () => _handleFullResync(context, ref)
+              : null,
         ),
       ],
     );
@@ -196,10 +210,12 @@ class SyncSettingsSection extends ConsumerWidget {
     SyncUiState syncState,
     SyncProgressSnapshot? syncProgress,
     int pendingCount,
+    bool isSyncActive,
   ) {
-    final statusText = syncState.status == SyncUiStatus.syncing &&
-            syncProgress != null
-        ? 'Syncing... ${syncProgress.percentage}%'
+    final statusText = isSyncActive
+        ? (syncProgress != null
+            ? 'Syncing... ${syncProgress.percentage}%'
+            : 'Syncing...')
         : _getStatusText(syncState.status);
     final parts = <String>[statusText];
     if (pendingCount > 0) {
@@ -274,8 +290,14 @@ class SyncSettingsSection extends ConsumerWidget {
         const SnackBar(content: Text('Sync completed successfully')),
       );
     } else if (result is Error) {
+      final failure = result.failure;
+      if (failure is SyncFailure &&
+          (failure.isCancelled ||
+              failure.message.toLowerCase().contains('already in progress'))) {
+        return;
+      }
       messenger.showSnackBar(
-        SnackBar(content: Text('Sync failed: ${result.failure.message}')),
+        SnackBar(content: Text('Sync failed: ${failure.message}')),
       );
     }
   }
@@ -296,8 +318,14 @@ class SyncSettingsSection extends ConsumerWidget {
         const SnackBar(content: Text('Full resync completed successfully')),
       );
     } else if (result is Error) {
+      final failure = result.failure;
+      if (failure is SyncFailure &&
+          (failure.isCancelled ||
+              failure.message.toLowerCase().contains('already in progress'))) {
+        return;
+      }
       messenger.showSnackBar(
-        SnackBar(content: Text('Full resync failed: ${result.failure.message}')),
+        SnackBar(content: Text('Full resync failed: ${failure.message}')),
       );
     }
   }

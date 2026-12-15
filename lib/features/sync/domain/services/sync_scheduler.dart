@@ -89,6 +89,15 @@ class SyncScheduler with WidgetsBindingObserver {
     await _backgroundScheduler.cancelSync();
   }
 
+  /// True while a foreground or background sync currently holds the lock.
+  bool get isSyncing => _syncMutex.isSyncing;
+
+  /// Requests graceful cancellation of the currently active sync cycle.
+  void cancelActiveSync() {
+    _syncMutex.requestCancel();
+    _syncNowUseCase.cancelActiveTransfers();
+  }
+
   /// Attempts to perform an immediate sync if no other sync is running.
   /// If [force] is true, bypasses cooldown and auto-sync preferences.
   Future<Result<void>> performImmediateSync({bool force = false}) async {

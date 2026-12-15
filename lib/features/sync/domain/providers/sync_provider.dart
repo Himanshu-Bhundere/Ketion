@@ -34,6 +34,7 @@ abstract class SyncProvider {
     String destinationPath, {
     int? expectedSize,
     void Function(double progress)? onProgress,
+    bool Function()? isCancelled,
   });
 
   /// Delete an attachment from remote storage (idempotent if already removed).

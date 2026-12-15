@@ -23,6 +23,7 @@ class StorageFailure extends Failure {
 /// Synchronization errors (e.g., Google Drive API limits, conflict issues).
 class SyncFailure extends Failure {
   final bool isAuthError;
+  final bool isCancelled;
   final int? statusCode;
 
   const SyncFailure(
@@ -30,6 +31,7 @@ class SyncFailure extends Failure {
     super.error,
     super.stackTrace,
     this.isAuthError = false,
+    this.isCancelled = false,
     this.statusCode,
   });
 }

@@ -262,6 +262,7 @@ class GoogleDriveSyncProvider implements SyncProvider {
     String destinationPath, {
     int? expectedSize,
     void Function(double progress)? onProgress,
+    bool Function()? isCancelled,
   }) async {
     if (_driveApi == null) {
       return const Error(SyncFailure('Drive API not initialized'));
@@ -269,6 +270,12 @@ class GoogleDriveSyncProvider implements SyncProvider {
     io.File? file;
     io.IOSink? sink;
     try {
+      if (isCancelled?.call() == true) {
+        return const Error(
+          SyncFailure('Download cancelled by user', isCancelled: true),
+        );
+      }
+
       final drive.Media media = await _driveApi!.files.get(
         remoteFileId,
         downloadOptions: drive.DownloadOptions.fullMedia,
@@ -291,6 +298,12 @@ class GoogleDriveSyncProvider implements SyncProvider {
       onProgress?.call(0.0);
 
       await for (final chunk in media.stream) {
+        if (isCancelled?.call() == true) {
+          throw const SyncFailure(
+            'Download cancelled by user',
+            isCancelled: true,
+          );
+        }
         sink.add(chunk);
         bytesReceived += chunk.length;
         if (totalBytes > 0) {

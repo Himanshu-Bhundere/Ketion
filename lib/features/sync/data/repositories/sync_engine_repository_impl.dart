@@ -36,6 +36,7 @@ class SyncEngineRepositoryImpl implements SyncEngineRepository {
   final AppDatabase _db;
   final SyncProgressCallback? _onProgress;
   final Future<Result<bool>> Function()? _hasRemoteBatchesOverride;
+  final bool Function()? _isCancelRequested;
 
   static const int _maxUploadBatchesPerSync = 100;
   static const int _maxRetryAttempts = 5;
@@ -61,6 +62,7 @@ class SyncEngineRepositoryImpl implements SyncEngineRepository {
     required AppDatabase db,
     SyncProgressCallback? onProgress,
     Future<Result<bool>> Function()? hasRemoteBatchesOverride,
+    bool Function()? isCancelRequested,
   })  : _syncProvider = syncProvider,
         _authService = authService,
         _queueRepository = queueRepository,
@@ -69,7 +71,14 @@ class SyncEngineRepositoryImpl implements SyncEngineRepository {
         _entityApplier = entityApplier,
         _db = db,
         _onProgress = onProgress,
-        _hasRemoteBatchesOverride = hasRemoteBatchesOverride;
+        _hasRemoteBatchesOverride = hasRemoteBatchesOverride,
+        _isCancelRequested = isCancelRequested;
+
+  bool get _cancelled => _isCancelRequested?.call() == true;
+
+  static const Result<void> _cancelledResult = Error(
+    SyncFailure('Sync cancelled by user', isCancelled: true),
+  );
 
   bool _isSyncing = false;
 
@@ -445,6 +454,7 @@ class SyncEngineRepositoryImpl implements SyncEngineRepository {
     }
 
     for (var i = 0; i < _maxUploadBatchesPerSync; i++) {
+      if (_cancelled) return _cancelledResult;
       final batchResult = await _queueRepository.claimNextBatch(
         limit: 50,
         leaseDuration: leaseDuration,
@@ -600,6 +610,7 @@ class SyncEngineRepositoryImpl implements SyncEngineRepository {
       String? historyCursor;
       var historyPage = 0;
       do {
+        if (_cancelled) return _cancelledResult;
         historyPage++;
         _reportProgress(
           (0.60 + (historyPage * 0.03)).clamp(0.60, 0.78),
@@ -633,6 +644,7 @@ class SyncEngineRepositoryImpl implements SyncEngineRepository {
 
     var deltaPage = 0;
     while (hasMorePages) {
+      if (_cancelled) return _cancelledResult;
       deltaPage++;
       _reportProgress(
         (0.78 + (deltaPage * 0.02)).clamp(0.78, 0.84),

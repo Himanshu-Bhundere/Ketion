@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'package:ketion/core/errors/failures.dart';
 import '../../domain/entities/attachment.dart';
 import '../../domain/entities/attachment_upload_status.dart';
 import '../../domain/repositories/attachment_repository.dart';
@@ -18,6 +19,8 @@ class AttachmentSyncServiceImpl implements AttachmentSyncService {
   final SyncProvider _syncProvider;
   final AttachmentStorageService _storageService;
   final Set<String> _cancelledIds = {};
+  final Set<String> _activeTransferIds = {};
+  bool _cancelAllRequested = false;
   final Map<String, void Function(double progress)> _progressListeners = {};
   final void Function(String id, double? progress)? _onProgressChanged;
   final void Function(String id, double? progress)? _onDownloadProgressChanged;
@@ -67,6 +70,11 @@ class AttachmentSyncServiceImpl implements AttachmentSyncService {
     _progressListeners.remove(attachmentId);
   }
 
+  void cancelAll() {
+    _cancelAllRequested = true;
+    _cancelledIds.addAll(_activeTransferIds);
+  }
+
   @override
   Future<void> uploadAttachment(Attachment attachment) async {
     if (attachment.localPath == null || attachment.checksumSha256 == null) {
@@ -74,8 +82,10 @@ class AttachmentSyncServiceImpl implements AttachmentSyncService {
     }
 
     final id = attachment.id;
+    if (_cancelAllRequested) return;
     final label = _uploadLabelForMime(attachment.mimeType);
     _cancelledIds.remove(id);
+    _activeTransferIds.add(id);
 
     _onProgressChanged?.call(id, 0);
     _onBatchFileProgress?.call(id, label, 0, _batchDone, _batchTotal);
@@ -105,13 +115,15 @@ class AttachmentSyncServiceImpl implements AttachmentSyncService {
             _batchTotal,
           );
         },
-        isCancelled: () => _cancelledIds.contains(id),
+        isCancelled: () => _cancelAllRequested || _cancelledIds.contains(id),
       );
 
-      if (_cancelledIds.remove(id)) {
+      if (_cancelAllRequested || _cancelledIds.remove(id)) {
         await _repository.updateAttachmentSyncStatus(
           id,
-          AttachmentUploadStatus.cancelled.value,
+          _cancelAllRequested
+              ? AttachmentUploadStatus.pending.value
+              : AttachmentUploadStatus.cancelled.value,
         );
         return;
       }
@@ -145,6 +157,7 @@ class AttachmentSyncServiceImpl implements AttachmentSyncService {
       if (!wasCancelled) rethrow;
     } finally {
       _cancelledIds.remove(id);
+      _activeTransferIds.remove(id);
       _onProgressChanged?.call(id, null);
       _onBatchFileProgress?.call(id, label, null, _batchDone, _batchTotal);
       _onStatusChanged?.call(id);
@@ -214,6 +227,9 @@ class AttachmentSyncServiceImpl implements AttachmentSyncService {
     }
 
     final id = attachment.id;
+    if (_cancelAllRequested) return;
+    _cancelledIds.remove(id);
+    _activeTransferIds.add(id);
     final label = _downloadLabelForMime(attachment.mimeType);
     _onDownloadProgressChanged?.call(id, 0.0);
     _onBatchFileProgress?.call(
@@ -250,7 +266,12 @@ class AttachmentSyncServiceImpl implements AttachmentSyncService {
             isDownload: true,
           );
         },
+        isCancelled: () => _cancelAllRequested || _cancelledIds.contains(id),
       );
+
+      if (_cancelAllRequested || _cancelledIds.remove(id)) {
+        return;
+      }
 
       await result.fold(
         (_) async {
@@ -326,6 +347,10 @@ class AttachmentSyncServiceImpl implements AttachmentSyncService {
           );
         },
         (failure) async {
+          if (_cancelAllRequested ||
+              (failure is SyncFailure && failure.isCancelled)) {
+            return;
+          }
           lastFailedDownloads++;
           lastDownloadError = failure.message;
           await _repository.updateAttachmentSyncStatus(
@@ -335,6 +360,9 @@ class AttachmentSyncServiceImpl implements AttachmentSyncService {
         },
       );
     } catch (e) {
+      if (_cancelAllRequested || (e is SyncFailure && e.isCancelled)) {
+        return;
+      }
       lastFailedDownloads++;
       lastDownloadError = 'Failed to download attachment: $e';
       await _repository.updateAttachmentSyncStatus(
@@ -342,6 +370,8 @@ class AttachmentSyncServiceImpl implements AttachmentSyncService {
         AttachmentUploadStatus.failed.value,
       );
     } finally {
+      _cancelledIds.remove(id);
+      _activeTransferIds.remove(id);
       if (await tempFile.exists()) {
         await tempFile.delete().catchError((_) => tempFile);
       }
@@ -368,6 +398,7 @@ class AttachmentSyncServiceImpl implements AttachmentSyncService {
     lastSyncUploadedAny = false;
     lastFailedDownloads = 0;
     lastDownloadError = null;
+    _cancelAllRequested = false;
     try {
       await _repository.reconcileDeletedBlockAttachments();
     } catch (_) {}
@@ -387,6 +418,7 @@ class AttachmentSyncServiceImpl implements AttachmentSyncService {
 
     try {
       for (final attachment in pendingUploads) {
+        if (_cancelAllRequested) break;
         try {
           await uploadAttachment(attachment);
         } catch (e) {
@@ -399,6 +431,7 @@ class AttachmentSyncServiceImpl implements AttachmentSyncService {
       }
 
       for (final attachment in pendingDownloads) {
+        if (_cancelAllRequested) break;
         try {
           await downloadAttachment(attachment);
         } catch (e) {
@@ -411,6 +444,7 @@ class AttachmentSyncServiceImpl implements AttachmentSyncService {
       }
 
       for (final attachment in pendingDeletions) {
+        if (_cancelAllRequested) break;
         try {
           final driveFileId = attachment.driveFileId;
           if (driveFileId != null && driveFileId.isNotEmpty) {

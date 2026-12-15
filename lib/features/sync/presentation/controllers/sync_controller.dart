@@ -105,8 +105,12 @@ class SyncController extends StateNotifier<SyncUiState> {
     _ref.read(syncProgressProvider.notifier).state = null;
   }
 
+  void cancelSync() {
+    _ref.read(syncSchedulerProvider).cancelActiveSync();
+  }
+
   Future<Result<void>> signIn() async {
-    if (_operationInFlight) {
+    if (_operationInFlight || _ref.read(syncMutexProvider).isSyncing) {
       return const Error(SyncFailure('Sync already in progress'));
     }
 
@@ -169,6 +173,9 @@ class SyncController extends StateNotifier<SyncUiState> {
   }
 
   Future<void> signOut() async {
+    if (_operationInFlight || _ref.read(syncMutexProvider).isSyncing) {
+      return;
+    }
     final authService = _ref.read(authServiceProvider);
     await authService.signOut();
     await _ref.read(syncSchedulerProvider).cancelBackgroundSync();
@@ -181,7 +188,7 @@ class SyncController extends StateNotifier<SyncUiState> {
   }
 
   Future<Result<void>> syncNow() async {
-    if (_operationInFlight) {
+    if (_operationInFlight || _ref.read(syncMutexProvider).isSyncing) {
       return const Error(SyncFailure('Sync already in progress'));
     }
 
@@ -235,6 +242,21 @@ class SyncController extends StateNotifier<SyncUiState> {
       );
     } else if (result is Error) {
       final failure = result.failure;
+      if (failure is SyncFailure && failure.isCancelled) {
+        state = state.copyWith(
+          status: state.lastSyncedAt != null
+              ? SyncUiStatus.synced
+              : SyncUiStatus.syncPending,
+          clearError: true,
+        );
+        return result;
+      }
+      if (failure is SyncFailure &&
+          failure.message.toLowerCase().contains('already in progress')) {
+        // Keep active syncing UI instead of surfacing a red error.
+        state = state.copyWith(status: SyncUiStatus.syncing, clearError: true);
+        return result;
+      }
       appLogger.e('Sync failed: ${failure.message}');
       if (failure is NetworkFailure) {
         state = state.copyWith(
@@ -259,7 +281,7 @@ class SyncController extends StateNotifier<SyncUiState> {
   }
 
   Future<Result<void>> fullResync() async {
-    if (_operationInFlight) {
+    if (_operationInFlight || _ref.read(syncMutexProvider).isSyncing) {
       return const Error(SyncFailure('Sync already in progress'));
     }
 

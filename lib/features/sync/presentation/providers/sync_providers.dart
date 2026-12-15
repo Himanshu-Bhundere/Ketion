@@ -97,6 +97,7 @@ final syncEngineRepositoryProvider = Provider<SyncEngineRepository>((ref) {
     conflictResolver: conflictResolver,
     entityApplier: entityApplier,
     db: db,
+    isCancelRequested: () => ref.read(syncMutexProvider).isCancelRequested,
     onProgress: (progress, message) {
       ref.read(syncProgressProvider.notifier).state = SyncProgressSnapshot(
         progress: progress,
@@ -175,6 +176,7 @@ final syncNowUseCaseProvider = Provider<SyncNowUseCase>((ref) {
       );
     },
     onCleanupOrphans: () => attachmentRepo.garbageCollectOrphanedFiles(),
+    isCancelRequested: () => ref.read(syncMutexProvider).isCancelRequested,
     onDataSynced: () {
       ref.invalidate(recentPagesProvider);
       ref.invalidate(allPagesProvider);

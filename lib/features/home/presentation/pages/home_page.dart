@@ -1,15 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
-import 'package:ketion/core/router/routes.dart';
 import 'package:ketion/core/presentation/widgets/create_action_sheet.dart';
 import 'package:ketion/core/theme/app_spacing.dart';
 import 'package:ketion/core/theme/app_typography.dart';
 import 'package:ketion/core/theme/breakpoints.dart';
+import 'package:ketion/features/home/presentation/providers/desktop_tabs_provider.dart';
 import 'package:ketion/features/reminders/presentation/providers/reminder_providers.dart';
 import 'package:ketion/features/pages/domain/entities/page.dart' as entity;
 import 'package:ketion/features/pages/presentation/providers/page_providers.dart';
 import 'package:ketion/features/pages/presentation/widgets/page_cover_image.dart';
+import 'package:ketion/features/pages/presentation/widgets/page_tree_section.dart';
 import 'dart:async';
 import 'package:ketion/core/presentation/widgets/skeleton_loader.dart';
 import 'package:ketion/features/reminders/presentation/utils/reminder_display_formatter.dart';
@@ -118,6 +118,8 @@ class _HomePageState extends ConsumerState<HomePage>
               ),
               sliver: SliverList(
                 delegate: SliverChildListDelegate([
+                  const PageTreeSection(headerLabel: 'Pages'),
+                  const SizedBox(height: AppSpacing.xxl),
                   _buildRemindersSection(context),
                   const SizedBox(height: AppSpacing.xxl),
                   _buildRecentlyViewedSection(context),
@@ -131,16 +133,11 @@ class _HomePageState extends ConsumerState<HomePage>
       floatingActionButton:
           MediaQuery.of(context).size.width < AppBreakpoints.medium
               ? FloatingActionButton(
+                  heroTag: 'home_fab',
                   onPressed: () async {
                     final page = await CreateActionSheet.show(context);
                     if (page != null && context.mounted) {
-                      unawaited(
-                        context.pushNamed(
-                          Routes.editorName,
-                          pathParameters: {'pageId': page.id},
-                          extra: const {'focusTitle': true},
-                        ),
-                      );
+                      openEditorNote(context, ref, page.id, focusTitle: true);
                     }
                   },
                   child: const Icon(Icons.add),
@@ -337,10 +334,7 @@ class _HomePageState extends ConsumerState<HomePage>
         ),
         child: InkWell(
           onTap: () {
-            context.pushNamed(
-              Routes.editorName,
-              pathParameters: {'pageId': page.id},
-            );
+            openEditorNote(context, ref, page.id);
           },
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,

@@ -53,6 +53,7 @@ class MobileNavigation extends StatelessWidget {
               navigationShell.currentIndex == 3)
           ? null
           : FloatingActionButton(
+              heroTag: 'mobile_nav_fab',
               onPressed: () async {
                 final page = await CreateActionSheet.show(context);
                 if (page != null && context.mounted) {

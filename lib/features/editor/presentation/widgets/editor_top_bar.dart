@@ -16,11 +16,17 @@ import 'package:ketion/features/sync/presentation/widgets/sync_guard_dialog.dart
 class EditorTopBar extends ConsumerWidget implements PreferredSizeWidget {
   final String pageId;
   final VoidCallback? onBackPressed;
+  final bool isEmbeddedInTab;
+  final VoidCallback? onPageTrashed;
+  final ValueChanged<String>? onReplacePage;
 
   const EditorTopBar({
     super.key,
     required this.pageId,
     this.onBackPressed,
+    this.isEmbeddedInTab = false,
+    this.onPageTrashed,
+    this.onReplacePage,
   });
 
   @override
@@ -34,14 +40,17 @@ class EditorTopBar extends ConsumerWidget implements PreferredSizeWidget {
     return AppBar(
       elevation: 0,
       backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-      leading: IconButton(
-        icon: const Icon(Icons.arrow_back),
-        tooltip: 'Back',
-        onPressed: onBackPressed ??
-            () {
-              Navigator.of(context).maybePop();
-            },
-      ),
+      automaticallyImplyLeading: !isEmbeddedInTab,
+      leading: isEmbeddedInTab
+          ? null
+          : IconButton(
+              icon: const Icon(Icons.arrow_back),
+              tooltip: 'Back',
+              onPressed: onBackPressed ??
+                  () {
+                    Navigator.of(context).maybePop();
+                  },
+            ),
       actions: [
         Consumer(
           builder: (context, ref, child) {
@@ -146,7 +155,11 @@ class EditorTopBar extends ConsumerWidget implements PreferredSizeWidget {
                       ref.invalidate(allPagesProvider);
                       ref.invalidate(recentPagesProvider);
                       if (context.mounted) {
-                        context.pushReplacement('/editor/${newPage.id}');
+                        if (onReplacePage != null) {
+                          onReplacePage!(newPage.id);
+                        } else {
+                          context.pushReplacement('/editor/${newPage.id}');
+                        }
                       }
                       break;
                     case 'tags':
@@ -246,7 +259,11 @@ class EditorTopBar extends ConsumerWidget implements PreferredSizeWidget {
                       ref.invalidate(favoritePagesProvider);
                       ref.invalidate(deletedPagesProvider);
                       if (context.mounted) {
-                        context.pop();
+                        if (onPageTrashed != null) {
+                          onPageTrashed!();
+                        } else {
+                          context.pop();
+                        }
                       }
                       break;
                   }

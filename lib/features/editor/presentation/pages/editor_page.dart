@@ -16,12 +16,22 @@ class EditorPage extends ConsumerStatefulWidget {
   final String pageId;
   final bool focusTitle;
   final EditorOpenTarget? openTarget;
+  final bool isEmbeddedInTab;
+  final bool isActiveTab;
+  final VoidCallback? onCloseTab;
+  final ValueChanged<String>? onReplaceTab;
+  final ValueChanged<Future<bool> Function()?>? onRegisterCloseGuard;
 
   const EditorPage({
     super.key,
     required this.pageId,
     this.focusTitle = false,
     this.openTarget,
+    this.isEmbeddedInTab = false,
+    this.isActiveTab = true,
+    this.onCloseTab,
+    this.onReplaceTab,
+    this.onRegisterCloseGuard,
   });
 
   @override
@@ -33,28 +43,53 @@ class _EditorPageState extends ConsumerState<EditorPage> {
   static final Map<String, Future<Result<void>>> _pageUpdateChains = {};
   bool _isExiting = false;
 
+  void _syncActiveEditorState() {
+    if (!mounted) return;
+    if (widget.isActiveTab) {
+      ref.read(activeEditorPageIdProvider.notifier).state = widget.pageId;
+      ref.read(incomingShareServiceProvider).setActiveNoteId(widget.pageId);
+    }
+  }
+
   @override
   void initState() {
     super.initState();
+    widget.onRegisterCloseGuard?.call(() => _flushAndReconcileForExit(context));
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) {
-        ref.read(activeEditorPageIdProvider.notifier).state = widget.pageId;
-        ref.read(incomingShareServiceProvider).setActiveNoteId(widget.pageId);
-      }
+      _syncActiveEditorState();
     });
   }
 
   @override
   void didUpdateWidget(covariant EditorPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.pageId != widget.pageId) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) {
-          ref.read(activeEditorPageIdProvider.notifier).state = widget.pageId;
-          ref.read(incomingShareServiceProvider).setActiveNoteId(widget.pageId);
+    if (oldWidget.onRegisterCloseGuard != widget.onRegisterCloseGuard) {
+      oldWidget.onRegisterCloseGuard?.call(null);
+      widget.onRegisterCloseGuard
+          ?.call(() => _flushAndReconcileForExit(context));
+    }
+    if (oldWidget.pageId != widget.pageId ||
+        oldWidget.isActiveTab != widget.isActiveTab) {
+      if (oldWidget.isActiveTab && !widget.isActiveTab) {
+        final hostState = _editorHostKey.currentState;
+        if (hostState != null) {
+          unawaited(
+            hostState.flush().catchError((Object e) {
+              debugPrint('Editor tab flush failed: $e');
+            }),
+          );
         }
+      }
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _syncActiveEditorState();
       });
     }
+  }
+
+  @override
+  void dispose() {
+    widget.onRegisterCloseGuard?.call(null);
+    super.dispose();
   }
 
   @override
@@ -123,8 +158,8 @@ class _EditorPageState extends ConsumerState<EditorPage> {
     return currentUpdate;
   }
 
-  Future<void> _handleBack(BuildContext context) async {
-    if (_isExiting) return;
+  Future<bool> _flushAndReconcileForExit(BuildContext context) async {
+    if (_isExiting) return false;
     _isExiting = true;
 
     try {
@@ -166,71 +201,91 @@ class _EditorPageState extends ConsumerState<EditorPage> {
             .reconcileDeletedBlockAttachments();
       } catch (_) {}
 
-      if (!context.mounted) return;
-
-      if (context.canPop()) {
-        context.pop();
-      } else {
-        context.go(Routes.home);
-      }
+      return true;
     } catch (error, stackTrace) {
       debugPrint('Editor exit failed: $error');
       debugPrintStack(stackTrace: stackTrace);
 
-      if (!context.mounted) return;
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: const Text(
-            'Your changes could not be saved. '
-            'The editor will remain open.',
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: const Text(
+              'Your changes could not be saved. '
+              'The editor will remain open.',
+            ),
+            action: SnackBarAction(
+              label: 'Retry',
+              onPressed: () {
+                _isExiting = false;
+                _handleBack(context);
+              },
+            ),
+            duration: const Duration(seconds: 6),
           ),
-          action: SnackBarAction(
-            label: 'Retry',
-            onPressed: () {
-              _isExiting = false;
-              _handleBack(context);
-            },
-          ),
-          duration: const Duration(seconds: 6),
-        ),
-      );
+        );
+      }
 
       _isExiting = false;
+      return false;
+    }
+  }
+
+  Future<void> _handleBack(BuildContext context) async {
+    final canExit = await _flushAndReconcileForExit(context);
+    if (!canExit || !context.mounted) return;
+
+    if (widget.isEmbeddedInTab) {
+      widget.onCloseTab?.call();
+      return;
+    }
+
+    if (context.canPop()) {
+      context.pop();
+    } else {
+      context.go(Routes.home);
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final isKeyboardVisible = MediaQuery.viewInsetsOf(context).bottom > 0;
+    final scaffold = Scaffold(
+      appBar: EditorTopBar(
+        pageId: widget.pageId,
+        isEmbeddedInTab: widget.isEmbeddedInTab,
+        onBackPressed: () => _handleBack(context),
+        onPageTrashed: widget.isEmbeddedInTab ? widget.onCloseTab : null,
+        onReplacePage: widget.isEmbeddedInTab ? widget.onReplaceTab : null,
+      ),
+      body: KetionEditorHost(
+        key: _editorHostKey,
+        pageId: widget.pageId,
+        focusTitle: widget.focusTitle,
+        openTarget: widget.openTarget,
+        isKeyboardVisible: isKeyboardVisible,
+        onTitleChanged: (title) => _updatePage(title: title),
+        onIconChanged: (icon) => _updatePage(icon: icon),
+        onCoverChanged: (cover) => _updatePage(
+          coverImage: cover,
+          clearCover: cover == null || cover.isEmpty,
+        ),
+        onCoverPositionChanged: (offset) => ref
+            .read(pageRepositoryProvider)
+            .updateCoverPosition(widget.pageId, offset),
+      ),
+    );
+
+    if (widget.isEmbeddedInTab) {
+      return scaffold;
+    }
+
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, result) {
         if (didPop) return;
         _handleBack(context);
       },
-      child: Scaffold(
-        appBar: EditorTopBar(
-          pageId: widget.pageId,
-          onBackPressed: () => _handleBack(context),
-        ),
-        body: KetionEditorHost(
-          key: _editorHostKey,
-          pageId: widget.pageId,
-          focusTitle: widget.focusTitle,
-          openTarget: widget.openTarget,
-          isKeyboardVisible: isKeyboardVisible,
-          onTitleChanged: (title) => _updatePage(title: title),
-          onIconChanged: (icon) => _updatePage(icon: icon),
-          onCoverChanged: (cover) => _updatePage(
-            coverImage: cover,
-            clearCover: cover == null || cover.isEmpty,
-          ),
-          onCoverPositionChanged: (offset) => ref
-              .read(pageRepositoryProvider)
-              .updateCoverPosition(widget.pageId, offset),
-        ),
-      ),
+      child: scaffold,
     );
   }
 }

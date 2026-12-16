@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -8,7 +7,7 @@ import 'package:ketion/core/router/routes.dart';
 import 'package:ketion/core/theme/app_spacing.dart';
 import 'package:ketion/core/theme/app_typography.dart';
 import 'package:ketion/features/collections/presentation/providers/collection_providers.dart';
-import 'package:ketion/features/home/presentation/providers/home_providers.dart';
+import 'package:ketion/features/home/presentation/providers/desktop_tabs_provider.dart';
 import 'package:ketion/features/pages/domain/entities/page.dart' as entity;
 import 'package:ketion/features/pages/presentation/providers/page_providers.dart';
 import 'package:ketion/features/tags/presentation/providers/tag_providers.dart';
@@ -111,13 +110,7 @@ class _NotesPageState extends ConsumerState<NotesPage> {
                     onPressed: () async {
                       final page = await CreateActionSheet.show(context);
                       if (page != null && context.mounted) {
-                        unawaited(
-                          context.pushNamed(
-                            Routes.editorName,
-                            pathParameters: {'pageId': page.id},
-                            extra: const {'focusTitle': true},
-                          ),
-                        );
+                        openEditorNote(context, ref, page.id, focusTitle: true);
                       }
                     },
                     icon: const Icon(Icons.add),
@@ -420,8 +413,7 @@ class _NotesPageState extends ConsumerState<NotesPage> {
   }
 
   void _openNote(BuildContext context, entity.Page page) {
-    ref.read(activePageIdProvider.notifier).state = page.id;
-    context.pushNamed(Routes.editorName, pathParameters: {'pageId': page.id});
+    openEditorNote(context, ref, page.id);
   }
 }
 

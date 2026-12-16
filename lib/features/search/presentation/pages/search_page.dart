@@ -9,6 +9,7 @@ import 'package:ketion/core/router/routes.dart';
 import 'package:ketion/core/theme/app_spacing.dart';
 import 'package:ketion/core/theme/app_typography.dart';
 import 'package:ketion/features/collections/presentation/providers/collection_providers.dart';
+import 'package:ketion/features/home/presentation/providers/desktop_tabs_provider.dart';
 import 'package:ketion/features/tags/presentation/providers/tag_providers.dart';
 import '../../../editor/domain/models/editor_open_target.dart';
 import '../providers/search_providers.dart';
@@ -336,27 +337,33 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                   } else if (strongest.pageId != null &&
                       strongest.pageId!.isNotEmpty) {
                     final targetPageId = strongest.pageId!;
-                    context.push(
-                      '/editor/$targetPageId',
-                      extra: {
-                        'openTarget': EditorOpenTarget(
-                          pageId: targetPageId,
-                          targetBlockId: strongest.entityType == 'block'
-                              ? strongest.entityId
-                              : null,
-                        ),
-                      },
+                    final openedInTab = openEditorNote(
+                      context,
+                      ref,
+                      targetPageId,
+                      openTarget: EditorOpenTarget(
+                        pageId: targetPageId,
+                        targetBlockId: strongest.entityType == 'block'
+                            ? strongest.entityId
+                            : null,
+                      ),
                     );
+                    if (openedInTab) {
+                      _clearSearchOnExit();
+                    }
                   } else {
                     final entityId = result.strongestMatch.entityId;
-                    context.push(
-                      '/editor/$entityId',
-                      extra: {
-                        'openTarget': EditorOpenTarget(
-                          pageId: entityId,
-                        ),
-                      },
+                    final openedInTab = openEditorNote(
+                      context,
+                      ref,
+                      entityId,
+                      openTarget: EditorOpenTarget(
+                        pageId: entityId,
+                      ),
                     );
+                    if (openedInTab) {
+                      _clearSearchOnExit();
+                    }
                   }
                 },
               );

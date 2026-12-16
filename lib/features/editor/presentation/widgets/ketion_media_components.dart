@@ -4,10 +4,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:open_file/open_file.dart';
 import 'package:super_editor/super_editor.dart';
 import 'package:url_launcher/url_launcher.dart';
-import 'package:go_router/go_router.dart';
 
-import '../../../../core/router/routes.dart';
 import '../../domain/models/media_nodes.dart';
+import '../../../home/presentation/providers/desktop_tabs_provider.dart';
 import '../../../media/presentation/providers/attachment_provider.dart';
 import '../../../pages/presentation/providers/page_providers.dart';
 import 'ketion_edit_requests.dart';
@@ -808,8 +807,7 @@ class _PageLinkCard extends ConsumerWidget {
             color: Colors.transparent,
             child: InkWell(
               onTap: () {
-                context.pushNamed(Routes.editorName,
-                    pathParameters: {'pageId': pageId},);
+                openEditorNote(context, ref, pageId);
               },
               borderRadius: BorderRadius.circular(8),
               child: Padding(

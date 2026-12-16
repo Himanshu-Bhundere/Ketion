@@ -7,6 +7,7 @@ import 'package:go_router/go_router.dart';
 import 'package:ketion/core/database/app_database.dart';
 import 'package:ketion/core/presentation/widgets/app_shell.dart';
 import 'package:ketion/core/router/routes.dart';
+import 'package:ketion/features/editor/presentation/pages/editor_page.dart';
 import 'package:ketion/features/home/presentation/pages/home_page.dart';
 import 'package:ketion/features/pages/presentation/providers/page_providers.dart';
 import 'package:ketion/features/reminders/presentation/providers/reminder_providers.dart';
@@ -268,11 +269,62 @@ void main() {
     await tester.pump(const Duration(milliseconds: 650));
     await tester.pumpAndSettle();
 
-    expect(find.text('Quarterly Review'), findsOneWidget);
-    await tester.tap(find.text('Quarterly Review'));
+    final searchResultFinder = find.descendant(
+      of: find.byType(SearchPage),
+      matching: find.text('Quarterly Review'),
+    );
+    expect(searchResultFinder, findsOneWidget);
+    await tester.tap(searchResultFinder);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.byType(EditorPage), findsOneWidget);
+    expect(find.byTooltip('Close tab'), findsOneWidget);
+
+    await tester.tap(find.text('Search'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(
+      tester.widget<TextField>(searchFieldFinder).controller?.text,
+      isEmpty,
+    );
+  });
+
+  testWidgets('Mobile Search result pushes full-page Editor and clears text',
+      (tester) async {
+    final now = DateTime.now();
+    await database.into(database.pages).insert(
+          PagesCompanion.insert(
+            id: 'note-mobile-1',
+            title: const drift.Value('Mobile Review'),
+            createdAt: now,
+            updatedAt: now,
+          ),
+        );
+
+    final router = buildTestRouter();
+    addTearDown(router.dispose);
+
+    await pumpShellApp(
+      tester,
+      size: const Size(430, 900),
+      router: router,
+    );
+
+    await tester.tap(find.text('Search'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Editor: note-1'), findsOneWidget);
+    final searchFieldFinder = find.byType(TextField);
+    await tester.enterText(searchFieldFinder, 'Mobile');
+    await tester.pump(const Duration(milliseconds: 650));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Mobile Review'), findsOneWidget);
+    await tester.tap(find.text('Mobile Review'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Editor: note-mobile-1'), findsOneWidget);
 
     router.pop();
     await tester.pumpAndSettle();

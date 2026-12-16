@@ -66,6 +66,7 @@ void main() {
         overrides: [
           todayRemindersProvider.overrideWith((ref) => Stream.value(const [])),
           recentPagesProvider.overrideWith((ref) async => const []),
+          allPagesProvider.overrideWith((ref) async => const []),
         ],
         child: MaterialApp(
           home: HomePage(nowProvider: nowProvider),

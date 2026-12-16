@@ -4,15 +4,23 @@ import 'package:ketion/features/pages/domain/entities/page.dart' as entity;
 import 'package:ketion/features/pages/presentation/providers/page_providers.dart';
 
 class CreateActionSheet extends ConsumerStatefulWidget {
-  const CreateActionSheet({super.key});
+  final String? parentPageId;
 
-  static Future<entity.Page?> show(BuildContext context) {
+  const CreateActionSheet({
+    super.key,
+    this.parentPageId,
+  });
+
+  static Future<entity.Page?> show(
+    BuildContext context, {
+    String? parentPageId,
+  }) {
     return showModalBottomSheet<entity.Page>(
       context: context,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
       ),
-      builder: (context) => const CreateActionSheet(),
+      builder: (context) => CreateActionSheet(parentPageId: parentPageId),
     );
   }
 
@@ -28,7 +36,10 @@ class _CreateActionSheetState extends ConsumerState<CreateActionSheet> {
     setState(() => _isCreating = true);
     final messenger = ScaffoldMessenger.of(context);
 
-    final result = await ref.read(createPageUseCaseProvider)(title: '');
+    final result = await ref.read(createPageUseCaseProvider)(
+      title: '',
+      parentPageId: widget.parentPageId,
+    );
     result.fold(
       (page) {
         ref.invalidate(allPagesProvider);
@@ -83,6 +94,7 @@ class _CreateActionSheetState extends ConsumerState<CreateActionSheet> {
 
               final result = await ref.read(createPageUseCaseProvider)(
                 title: '',
+                parentPageId: widget.parentPageId,
                 initialBlockType: 'checklist',
               );
 

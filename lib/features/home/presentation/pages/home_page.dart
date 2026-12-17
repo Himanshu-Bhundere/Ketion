@@ -1,22 +1,18 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:ketion/core/presentation/widgets/create_action_sheet.dart';
+import 'package:ketion/core/presentation/widgets/skeleton_loader.dart';
 import 'package:ketion/core/theme/app_spacing.dart';
 import 'package:ketion/core/theme/app_typography.dart';
 import 'package:ketion/core/theme/breakpoints.dart';
-import 'package:ketion/features/home/presentation/providers/desktop_tabs_provider.dart';
-import 'package:ketion/features/reminders/presentation/providers/reminder_providers.dart';
-import 'package:ketion/features/pages/domain/entities/page.dart' as entity;
-import 'package:ketion/features/pages/presentation/providers/page_providers.dart';
-import 'package:ketion/features/pages/presentation/widgets/page_cover_image.dart';
+import 'package:ketion/features/pages/presentation/widgets/list_dialogs.dart';
 import 'package:ketion/features/pages/presentation/widgets/page_tree_section.dart';
-import 'dart:async';
-import 'package:ketion/core/presentation/widgets/skeleton_loader.dart';
-import 'package:ketion/features/reminders/presentation/utils/reminder_display_formatter.dart';
 import 'package:ketion/features/reminders/domain/models/reminder_kind.dart'
     as ketion_kind;
 import 'package:ketion/features/reminders/domain/usecases/resolve_reminder_usecase.dart'
     as ketion_resolve;
+import 'package:ketion/features/reminders/presentation/providers/reminder_providers.dart';
+import 'package:ketion/features/reminders/presentation/utils/reminder_display_formatter.dart';
 
 class HomePage extends ConsumerStatefulWidget {
   final DateTime Function()? nowProvider;
@@ -121,9 +117,6 @@ class _HomePageState extends ConsumerState<HomePage>
                   const PageTreeSection(headerLabel: 'Pages'),
                   const SizedBox(height: AppSpacing.xxl),
                   _buildRemindersSection(context),
-                  const SizedBox(height: AppSpacing.xxl),
-                  _buildRecentlyViewedSection(context),
-                  // Additional sections like Pinned can go here
                 ]),
               ),
             ),
@@ -134,12 +127,8 @@ class _HomePageState extends ConsumerState<HomePage>
           MediaQuery.of(context).size.width < AppBreakpoints.medium
               ? FloatingActionButton(
                   heroTag: 'home_fab',
-                  onPressed: () async {
-                    final page = await CreateActionSheet.show(context);
-                    if (page != null && context.mounted) {
-                      openEditorNote(context, ref, page.id, focusTitle: true);
-                    }
-                  },
+                  tooltip: 'New list',
+                  onPressed: () => unawaited(showCreateListDialog(context, ref)),
                   child: const Icon(Icons.add),
                 )
               : null,
@@ -240,205 +229,6 @@ class _HomePageState extends ConsumerState<HomePage>
           error: (e, st) => const Text('Failed to load schedule'),
         ),
       ],
-    );
-  }
-
-  Widget _buildRecentlyViewedSection(BuildContext context) {
-    final recentPagesAsync = ref.watch(recentPagesProvider);
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const Text('Recently Viewed', style: AppTypography.title),
-        const SizedBox(height: AppSpacing.lg),
-        SizedBox(
-          height: 220,
-          child: recentPagesAsync.when(
-            data: (pages) {
-              if (pages.isEmpty) {
-                return Center(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(
-                        Icons.history,
-                        color: Theme.of(context).colorScheme.outline,
-                      ),
-                      const SizedBox(height: AppSpacing.sm),
-                      const Text('No recent pages.', style: AppTypography.body),
-                    ],
-                  ),
-                );
-              }
-              return ListView.separated(
-                scrollDirection: Axis.horizontal,
-                itemCount: pages.length,
-                separatorBuilder: (context, index) =>
-                    const SizedBox(width: AppSpacing.lg),
-                itemBuilder: (context, index) {
-                  return _buildRecentCard(context, pages[index]);
-                },
-              );
-            },
-            loading: () => ListView.separated(
-              scrollDirection: Axis.horizontal,
-              itemCount: 4,
-              separatorBuilder: (context, index) =>
-                  const SizedBox(width: AppSpacing.lg),
-              itemBuilder: (context, index) => SkeletonLoader(
-                width: 160,
-                height: 220,
-                borderRadius: BorderRadius.circular(12),
-              ),
-            ),
-            error: (e, st) => Center(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(
-                    Icons.error_outline,
-                    color: Theme.of(context).colorScheme.error,
-                  ),
-                  const SizedBox(height: AppSpacing.sm),
-                  const Text('Failed to load', style: AppTypography.body),
-                  TextButton(
-                    onPressed: () => ref.invalidate(recentPagesProvider),
-                    child: const Text('Retry'),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildRecentCard(
-    BuildContext context,
-    entity.Page page,
-  ) {
-    final hasCover = page.coverImage != null && page.coverImage!.isNotEmpty;
-    final hasIcon = page.icon != null && page.icon!.isNotEmpty;
-
-    return SizedBox(
-      width: 160,
-      height: 220,
-      child: Card(
-        clipBehavior: Clip.antiAlias,
-        elevation: 0,
-        color: Theme.of(context).colorScheme.surfaceContainer,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
-          side: BorderSide(color: Theme.of(context).colorScheme.outlineVariant),
-        ),
-        child: InkWell(
-          onTap: () {
-            openEditorNote(context, ref, page.id);
-          },
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (hasCover)
-                PageCoverImage(
-                  pageId: page.id,
-                  coverImage: page.coverImage!,
-                  height: 124,
-                  width: double.infinity,
-                  borderRadius:
-                      const BorderRadius.vertical(top: Radius.circular(12)),
-                )
-              else
-                Container(
-                  height: 72,
-                  width: double.infinity,
-                  decoration: BoxDecoration(
-                    color: Theme.of(context)
-                        .colorScheme
-                        .surfaceContainerHighest
-                        .withValues(alpha: 0.5),
-                    borderRadius:
-                        const BorderRadius.vertical(top: Radius.circular(12)),
-                  ),
-                  alignment: Alignment.center,
-                  child: hasIcon
-                      ? Text(
-                          page.icon!,
-                          style: const TextStyle(fontSize: 28, height: 1),
-                        )
-                      : Icon(
-                          page.isFavorite
-                              ? Icons.star_border
-                              : Icons.description_outlined,
-                          size: 28,
-                          color: Theme.of(context).colorScheme.outline,
-                        ),
-                ),
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: AppSpacing.md,
-                    vertical: AppSpacing.sm,
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (hasCover) ...[
-                        Row(
-                          children: [
-                            if (hasIcon)
-                              Padding(
-                                padding: const EdgeInsets.only(right: 4.0),
-                                child: Text(
-                                  page.icon!,
-                                  style:
-                                      const TextStyle(fontSize: 16, height: 1),
-                                ),
-                              ),
-                            const Spacer(),
-                            if (page.isFavorite)
-                              Icon(
-                                Icons.star,
-                                size: 14,
-                                color: Theme.of(context).colorScheme.primary,
-                              ),
-                          ],
-                        ),
-                        if (hasIcon || page.isFavorite)
-                          const SizedBox(height: AppSpacing.xs),
-                      ] else ...[
-                        if (page.isFavorite)
-                          Align(
-                            alignment: Alignment.topRight,
-                            child: Icon(
-                              Icons.star,
-                              size: 14,
-                              color: Theme.of(context).colorScheme.primary,
-                            ),
-                          ),
-                      ],
-                      Text(
-                        page.title.isEmpty ? 'Untitled' : page.title,
-                        style: AppTypography.body
-                            .copyWith(fontWeight: FontWeight.w600),
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      const Spacer(),
-                      Text(
-                        'Updated ${page.updatedAt.toLocal().toString().substring(0, 10)}',
-                        style: AppTypography.caption,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
     );
   }
 }

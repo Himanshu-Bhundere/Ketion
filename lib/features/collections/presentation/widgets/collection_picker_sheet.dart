@@ -213,6 +213,7 @@ class _CollectionPickerSheetState extends ConsumerState<CollectionPickerSheet> {
                         ref.invalidate(
                           pageCollectionsFutureProvider(widget.pageId!),
                         );
+                        ref.invalidate(listPagesMapProvider);
                       }
 
                       if (dialogContext.mounted) {
@@ -387,6 +388,7 @@ class _CollectionPickerSheetState extends ConsumerState<CollectionPickerSheet> {
                           ref.invalidate(
                             pageCollectionsFutureProvider(widget.pageId!),
                           );
+                          ref.invalidate(listPagesMapProvider);
                         } else {
                           Navigator.pop(context, collection);
                         }

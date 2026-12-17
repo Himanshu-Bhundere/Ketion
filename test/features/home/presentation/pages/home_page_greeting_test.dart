@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ketion/features/collections/presentation/providers/collection_providers.dart';
 import 'package:ketion/features/home/presentation/pages/home_page.dart';
-import 'package:ketion/features/pages/presentation/providers/page_providers.dart';
 import 'package:ketion/features/reminders/presentation/providers/reminder_providers.dart';
 
 void main() {
@@ -65,8 +65,8 @@ void main() {
       return ProviderScope(
         overrides: [
           todayRemindersProvider.overrideWith((ref) => Stream.value(const [])),
-          recentPagesProvider.overrideWith((ref) async => const []),
-          allPagesProvider.overrideWith((ref) async => const []),
+          collectionsFutureProvider.overrideWith((ref) async => const []),
+          listPagesMapProvider.overrideWith((ref) async => const {}),
         ],
         child: MaterialApp(
           home: HomePage(nowProvider: nowProvider),
@@ -90,6 +90,9 @@ void main() {
       await tester.pumpWidget(buildHome(() => DateTime(2026, 12, 18, 22, 45)));
       await tester.pumpAndSettle();
       expect(find.text('Good night'), findsOneWidget);
+      expect(find.text('Recently Viewed'), findsNothing);
+      expect(find.text('Today\'s Schedule'), findsOneWidget);
+      expect(find.text('Pages'), findsOneWidget);
     });
 
     testWidgets('updates greeting automatically when time crosses boundary',
@@ -116,6 +119,9 @@ void main() {
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pumpAndSettle();
       expect(find.text('Good night'), findsOneWidget);
+      expect(find.text('Recently Viewed'), findsNothing);
+      expect(find.text('Today\'s Schedule'), findsOneWidget);
+      expect(find.text('Pages'), findsOneWidget);
     });
   });
 }

@@ -53,6 +53,24 @@ void main() {
       expect(notifier.state.tabs, isEmpty);
       expect(notifier.state.activeTabId, isNull);
     });
+
+    test('reorders tabs forward and backward while preserving activeTabId', () {
+      final notifier = DesktopEditorTabsNotifier();
+      notifier.openTab('a');
+      notifier.openTab('b');
+      notifier.openTab('c');
+      expect(notifier.state.activeTabId, 'c');
+
+      // Move 'a' (index 0) past 'b' and 'c' (ReorderableListView newIndex = 3).
+      notifier.reorderTab(0, 3);
+      expect(notifier.state.tabs.map((t) => t.pageId).toList(), ['b', 'c', 'a']);
+      expect(notifier.state.activeTabId, 'c');
+
+      // Move 'a' (index 2) to front (index 0).
+      notifier.reorderTab(2, 0);
+      expect(notifier.state.tabs.map((t) => t.pageId).toList(), ['a', 'b', 'c']);
+      expect(notifier.state.activeTabId, 'c');
+    });
   });
 
   group('DesktopWorkspace sidebar toggle and tab bar', () {
@@ -105,14 +123,14 @@ void main() {
       expect(treeProjectHub, findsAtLeastNWidgets(2));
       expect(find.text('Recently Viewed'), findsNothing);
 
-      // Collapse the Home toggle in the sidebar.
+      // Collapse the Home toggle in the sidebar -> Homepage Pages stays open.
       await tester.tap(find.byTooltip('Collapse pages'));
       await tester.pumpAndSettle();
 
       expect(find.byTooltip('Expand pages'), findsOneWidget);
-      expect(treeProjectHub, findsNothing);
+      expect(treeProjectHub, findsOneWidget);
 
-      // Re-expand to bring the list back.
+      // Re-expand to bring the sidebar list back too.
       await tester.tap(find.byTooltip('Expand pages'));
       await tester.pumpAndSettle();
       expect(treeProjectHub, findsAtLeastNWidgets(2));

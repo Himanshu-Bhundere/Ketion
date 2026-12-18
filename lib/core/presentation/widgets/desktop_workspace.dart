@@ -103,7 +103,11 @@ class _DesktopWorkspaceState extends ConsumerState<DesktopWorkspace> {
   /// Creates a list named after the note, puts the new note inside it, and
   /// opens the note directly in a desktop tab (never full-screen).
   Future<void> _createNoteWithList() async {
-    final page = await showCreateListAndNoteDialog(context, ref);
+    final page = await showCreateListAndNoteDialog(
+      context,
+      ref,
+      expandSidebar: true,
+    );
     if (page == null || !mounted) return;
     _openInTab(page.id);
   }
@@ -112,7 +116,7 @@ class _DesktopWorkspaceState extends ConsumerState<DesktopWorkspace> {
   Widget build(BuildContext context) {
     final selectedIndex = widget.navigationShell.currentIndex;
     final tabsState = ref.watch(desktopEditorTabsProvider);
-    final homeExpanded = ref.watch(homePagesSectionExpandedProvider);
+    final homeExpanded = ref.watch(desktopSidebarHomeExpandedProvider);
     final theme = Theme.of(context);
     final activeTabIndex = tabsState.activeTabId == null
         ? -1
@@ -174,6 +178,7 @@ class _DesktopWorkspaceState extends ConsumerState<DesktopWorkspace> {
                               child: PageTreeSection(
                                 compact: true,
                                 showHeader: false,
+                                useSidebarExpansion: true,
                                 selectedPageId: tabsState.activeTabId,
                                 onOpenPage: (page, {bool focusTitle = false}) =>
                                     _openInTab(page.id, focusTitle: focusTitle),
@@ -206,6 +211,11 @@ class _DesktopWorkspaceState extends ConsumerState<DesktopWorkspace> {
                       onSelectTab: _activateTab,
                       onCloseTab: (pageId) =>
                           unawaited(_requestCloseTab(pageId)),
+                      onReorderTab: (oldIndex, newIndex) {
+                        ref
+                            .read(desktopEditorTabsProvider.notifier)
+                            .reorderTab(oldIndex, newIndex);
+                      },
                       onNewTab: () => unawaited(_createNoteWithList()),
                       theme: theme,
                     ),
@@ -262,7 +272,7 @@ class _DesktopWorkspaceState extends ConsumerState<DesktopWorkspace> {
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
       child: Material(
         color: selected
-            ? theme.colorScheme.secondaryContainer.withValues(alpha: 0.7)
+            ? theme.colorScheme.primary.withValues(alpha: 0.14)
             : Colors.transparent,
         borderRadius: BorderRadius.circular(8),
         child: InkWell(
@@ -277,7 +287,7 @@ class _DesktopWorkspaceState extends ConsumerState<DesktopWorkspace> {
                   borderRadius: BorderRadius.circular(4),
                   onTap: () {
                     ref
-                        .read(homePagesSectionExpandedProvider.notifier)
+                        .read(desktopSidebarHomeExpandedProvider.notifier)
                         .state = !expanded;
                   },
                   child: Tooltip(
@@ -290,7 +300,9 @@ class _DesktopWorkspaceState extends ConsumerState<DesktopWorkspace> {
                             ? Icons.keyboard_arrow_down
                             : Icons.keyboard_arrow_right,
                         size: 18,
-                        color: theme.colorScheme.onSurfaceVariant,
+                        color: selected
+                            ? theme.colorScheme.primary
+                            : theme.colorScheme.onSurfaceVariant,
                       ),
                     ),
                   ),
@@ -300,7 +312,7 @@ class _DesktopWorkspaceState extends ConsumerState<DesktopWorkspace> {
                   selected ? Icons.home : Icons.home_outlined,
                   size: 20,
                   color: selected
-                      ? theme.colorScheme.onSecondaryContainer
+                      ? theme.colorScheme.primary
                       : theme.colorScheme.onSurfaceVariant,
                 ),
                 const SizedBox(width: 12),
@@ -310,6 +322,7 @@ class _DesktopWorkspaceState extends ConsumerState<DesktopWorkspace> {
                     style: theme.textTheme.bodyLarge?.copyWith(
                       fontWeight:
                           selected ? FontWeight.w600 : FontWeight.normal,
+                      color: selected ? theme.colorScheme.primary : null,
                     ),
                   ),
                 ),
@@ -324,9 +337,17 @@ class _DesktopWorkspaceState extends ConsumerState<DesktopWorkspace> {
                   icon: Icon(
                     Icons.add,
                     size: 18,
-                    color: theme.colorScheme.onSurfaceVariant,
+                    color: selected
+                        ? theme.colorScheme.primary
+                        : theme.colorScheme.onSurfaceVariant,
                   ),
-                  onPressed: () => unawaited(showCreateListDialog(context, ref)),
+                  onPressed: () => unawaited(
+                    showCreateListDialog(
+                      context,
+                      ref,
+                      expandSidebar: true,
+                    ),
+                  ),
                 ),
                 const SizedBox(width: 4),
               ],
@@ -356,6 +377,7 @@ class _DesktopTabBar extends StatelessWidget {
   final String? activeTabId;
   final ValueChanged<String> onSelectTab;
   final ValueChanged<String> onCloseTab;
+  final void Function(int oldIndex, int newIndex) onReorderTab;
   final VoidCallback onNewTab;
   final ThemeData theme;
 
@@ -364,6 +386,7 @@ class _DesktopTabBar extends StatelessWidget {
     required this.activeTabId,
     required this.onSelectTab,
     required this.onCloseTab,
+    required this.onReorderTab,
     required this.onNewTab,
     required this.theme,
   });
@@ -390,21 +413,35 @@ class _DesktopTabBar extends StatelessWidget {
       child: Row(
         children: [
           Expanded(
-            child: ListView.builder(
+            child: ReorderableListView.builder(
               scrollDirection: Axis.horizontal,
+              buildDefaultDragHandles: false,
+              onReorder: onReorderTab,
+              proxyDecorator: (child, index, animation) {
+                return Material(
+                  color: Colors.transparent,
+                  elevation: 4,
+                  borderRadius: BorderRadius.circular(8),
+                  child: child,
+                );
+              },
               itemCount: tabs.length,
               itemBuilder: (context, index) {
                 final tab = tabs[index];
                 final isActive = tab.pageId == activeTabId;
                 final nextIsActive = index + 1 < tabs.length &&
                     tabs[index + 1].pageId == activeTabId;
-                return _DesktopTabItem(
-                  pageId: tab.pageId,
-                  isActive: isActive,
-                  showTrailingDivider:
-                      !isActive && !nextIsActive && index < tabs.length - 1,
-                  onSelect: () => onSelectTab(tab.pageId),
-                  onClose: () => onCloseTab(tab.pageId),
+                return ReorderableDragStartListener(
+                  key: ValueKey('desktop_tab_bar_${tab.pageId}'),
+                  index: index,
+                  child: _DesktopTabItem(
+                    pageId: tab.pageId,
+                    isActive: isActive,
+                    showTrailingDivider:
+                        !isActive && !nextIsActive && index < tabs.length - 1,
+                    onSelect: () => onSelectTab(tab.pageId),
+                    onClose: () => onCloseTab(tab.pageId),
+                  ),
                 );
               },
             ),

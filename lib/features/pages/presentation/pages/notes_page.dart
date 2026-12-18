@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:ketion/core/presentation/widgets/create_action_sheet.dart';
 import 'package:ketion/core/presentation/widgets/skeleton_loader.dart';
 import 'package:ketion/core/router/routes.dart';
 import 'package:ketion/core/theme/app_spacing.dart';
@@ -10,6 +9,7 @@ import 'package:ketion/features/collections/presentation/providers/collection_pr
 import 'package:ketion/features/home/presentation/providers/desktop_tabs_provider.dart';
 import 'package:ketion/features/pages/domain/entities/page.dart' as entity;
 import 'package:ketion/features/pages/presentation/providers/page_providers.dart';
+import 'package:ketion/features/pages/presentation/widgets/list_dialogs.dart';
 import 'package:ketion/features/tags/presentation/providers/tag_providers.dart';
 import '../widgets/page_cover_image.dart';
 
@@ -108,9 +108,10 @@ class _NotesPageState extends ConsumerState<NotesPage> {
                   const SizedBox(height: AppSpacing.lg),
                   FilledButton.icon(
                     onPressed: () async {
-                      final page = await CreateActionSheet.show(context);
+                      final page =
+                          await showCreateListAndNoteDialog(context, ref);
                       if (page != null && context.mounted) {
-                        openEditorNote(context, ref, page.id, focusTitle: true);
+                        openEditorNote(context, ref, page.id);
                       }
                     },
                     icon: const Icon(Icons.add),

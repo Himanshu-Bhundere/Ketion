@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:ketion/core/presentation/widgets/create_action_sheet.dart';
 import 'package:ketion/core/theme/breakpoints.dart';
 import 'package:ketion/features/home/presentation/providers/desktop_tabs_provider.dart';
+import 'package:ketion/features/pages/presentation/widgets/list_dialogs.dart';
 import 'mobile_navigation.dart';
 import 'tablet_workspace.dart';
 import 'desktop_workspace.dart';
@@ -45,10 +45,10 @@ class AppShell extends ConsumerWidget {
 
   Future<void> _createNote(BuildContext context, WidgetRef ref) async {
     try {
-      final page = await CreateActionSheet.show(context);
+      final page = await showCreateListAndNoteDialog(context, ref);
       if (page == null || !context.mounted) return;
 
-      openEditorNote(context, ref, page.id, focusTitle: true);
+      openEditorNote(context, ref, page.id);
     } catch (error, stackTrace) {
       debugPrint('New Note failed: $error');
       debugPrintStack(stackTrace: stackTrace);

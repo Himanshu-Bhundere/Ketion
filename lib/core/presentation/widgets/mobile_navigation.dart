@@ -1,16 +1,16 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'dart:async';
-import 'package:ketion/core/router/routes.dart';
-import 'package:ketion/core/presentation/widgets/create_action_sheet.dart';
+import 'package:ketion/features/home/presentation/providers/desktop_tabs_provider.dart';
+import 'package:ketion/features/pages/presentation/widgets/list_dialogs.dart';
 
-class MobileNavigation extends StatelessWidget {
+class MobileNavigation extends ConsumerWidget {
   final StatefulNavigationShell navigationShell;
 
   const MobileNavigation({super.key, required this.navigationShell});
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     return Scaffold(
       body: navigationShell,
       bottomNavigationBar: NavigationBar(
@@ -54,16 +54,11 @@ class MobileNavigation extends StatelessWidget {
           ? null
           : FloatingActionButton(
               heroTag: 'mobile_nav_fab',
+              tooltip: 'New note',
               onPressed: () async {
-                final page = await CreateActionSheet.show(context);
+                final page = await showCreateListAndNoteDialog(context, ref);
                 if (page != null && context.mounted) {
-                  unawaited(
-                    context.pushNamed(
-                      Routes.editorName,
-                      pathParameters: {'pageId': page.id},
-                      extra: const {'focusTitle': true},
-                    ),
-                  );
+                  openEditorNote(context, ref, page.id);
                 }
               },
               child: const Icon(Icons.add),

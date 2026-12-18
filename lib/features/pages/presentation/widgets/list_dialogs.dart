@@ -177,8 +177,9 @@ class _CreateListAndNoteDialogState extends State<_CreateListAndNoteDialog> {
 /// opening the note editor.
 Future<Collection?> showCreateListDialog(
   BuildContext context,
-  WidgetRef ref,
-) async {
+  WidgetRef ref, {
+  bool expandSidebar = false,
+}) async {
   final messenger = ScaffoldMessenger.maybeOf(context);
   final name = await showDialog<String>(
     context: context,
@@ -195,7 +196,11 @@ Future<Collection?> showCreateListDialog(
   final result = await ref.read(createCollectionUseCaseProvider)(name: name);
   return result.fold(
     (collection) {
-      ref.read(homePagesSectionExpandedProvider.notifier).state = true;
+      if (expandSidebar) {
+        ref.read(desktopSidebarHomeExpandedProvider.notifier).state = true;
+      } else {
+        ref.read(homePagesSectionExpandedProvider.notifier).state = true;
+      }
       ref.invalidate(collectionsFutureProvider);
       ref.invalidate(listPagesMapProvider);
       return collection;
@@ -333,8 +338,9 @@ Future<bool> confirmAndDeleteList(
 /// note (or checklist) inside that list, and returns the created [entity.Page].
 Future<entity.Page?> showCreateListAndNoteDialog(
   BuildContext context,
-  WidgetRef ref,
-) async {
+  WidgetRef ref, {
+  bool expandSidebar = false,
+}) async {
   final messenger = ScaffoldMessenger.maybeOf(context);
   final submission = await showDialog<({String name, String blockType})>(
     context: context,
@@ -382,7 +388,11 @@ Future<entity.Page?> showCreateListAndNoteDialog(
   final expanded = Set<String>.from(ref.read(expandedPageIdsProvider));
   expanded.add(collection.id);
   ref.read(expandedPageIdsProvider.notifier).state = expanded;
-  ref.read(homePagesSectionExpandedProvider.notifier).state = true;
+  if (expandSidebar) {
+    ref.read(desktopSidebarHomeExpandedProvider.notifier).state = true;
+  } else {
+    ref.read(homePagesSectionExpandedProvider.notifier).state = true;
+  }
 
   ref.invalidate(collectionsFutureProvider);
   ref.invalidate(listPagesMapProvider);

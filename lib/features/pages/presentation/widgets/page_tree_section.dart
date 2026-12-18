@@ -31,6 +31,7 @@ class PageTreeSection extends ConsumerWidget {
   final bool compact;
   final bool showHeader;
   final String headerLabel;
+  final bool useSidebarExpansion;
   final void Function(entity.Page page, {bool focusTitle})? onOpenPage;
   final String? selectedPageId;
 
@@ -39,6 +40,7 @@ class PageTreeSection extends ConsumerWidget {
     this.compact = false,
     this.showHeader = true,
     this.headerLabel = 'Pages',
+    this.useSidebarExpansion = false,
     this.onOpenPage,
     this.selectedPageId,
   });
@@ -57,7 +59,11 @@ class PageTreeSection extends ConsumerWidget {
     final expanded = Set<String>.from(ref.read(expandedPageIdsProvider));
     expanded.add(collection.id);
     ref.read(expandedPageIdsProvider.notifier).state = expanded;
-    ref.read(homePagesSectionExpandedProvider.notifier).state = true;
+    if (useSidebarExpansion) {
+      ref.read(desktopSidebarHomeExpandedProvider.notifier).state = true;
+    } else {
+      ref.read(homePagesSectionExpandedProvider.notifier).state = true;
+    }
 
     if (onOpenPage != null) {
       onOpenPage!(page, focusTitle: true);
@@ -78,7 +84,11 @@ class PageTreeSection extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final collectionsAsync = ref.watch(collectionsFutureProvider);
     final listPagesAsync = ref.watch(listPagesMapProvider);
-    final sectionExpanded = ref.watch(homePagesSectionExpandedProvider);
+    final sectionExpanded = ref.watch(
+      useSidebarExpansion
+          ? desktopSidebarHomeExpandedProvider
+          : homePagesSectionExpandedProvider,
+    );
     final expandedIds = ref.watch(expandedPageIdsProvider);
     final theme = Theme.of(context);
     final useDesktopDrag = usesDesktopWorkspace(context);
@@ -212,7 +222,11 @@ class PageTreeSection extends ConsumerWidget {
             IconButton(
               icon: const Icon(Icons.add),
               tooltip: 'New list',
-              onPressed: () => showCreateListDialog(context, ref),
+              onPressed: () => showCreateListDialog(
+                context,
+                ref,
+                expandSidebar: useSidebarExpansion,
+              ),
             ),
           ],
         ),
@@ -504,7 +518,7 @@ class _DraggableNoteRow extends StatelessWidget {
       ),
       child: Material(
         color: isSelected
-            ? theme.colorScheme.secondaryContainer.withValues(alpha: 0.7)
+            ? theme.colorScheme.primary.withValues(alpha: 0.14)
             : Colors.transparent,
         borderRadius: BorderRadius.circular(compact ? 6 : 8),
         child: InkWell(
@@ -525,7 +539,7 @@ class _DraggableNoteRow extends StatelessWidget {
                     Icons.description_outlined,
                     size: compact ? 14 : 17,
                     color: isSelected
-                        ? theme.colorScheme.onSecondaryContainer
+                        ? theme.colorScheme.primary
                         : theme.colorScheme.onSurfaceVariant,
                   ),
                 SizedBox(width: compact ? 6 : 8),
@@ -540,6 +554,7 @@ class _DraggableNoteRow extends StatelessWidget {
                         ?.copyWith(
                       fontWeight:
                           isSelected ? FontWeight.w600 : FontWeight.normal,
+                      color: isSelected ? theme.colorScheme.primary : null,
                     ),
                   ),
                 ),

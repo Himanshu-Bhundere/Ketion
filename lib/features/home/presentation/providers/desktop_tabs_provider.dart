@@ -125,6 +125,23 @@ class DesktopEditorTabsNotifier extends StateNotifier<DesktopEditorTabsState> {
     state = state.copyWith(clearActiveTab: true);
   }
 
+  void reorderTab(int oldIndex, int newIndex) {
+    if (oldIndex < 0 || oldIndex >= state.tabs.length) return;
+    var targetIndex = newIndex;
+    if (targetIndex > oldIndex) {
+      targetIndex -= 1;
+    }
+    if (targetIndex < 0 ||
+        targetIndex >= state.tabs.length ||
+        targetIndex == oldIndex) {
+      return;
+    }
+    final nextTabs = List<DesktopEditorTab>.from(state.tabs);
+    final moved = nextTabs.removeAt(oldIndex);
+    nextTabs.insert(targetIndex, moved);
+    state = state.copyWith(tabs: nextTabs);
+  }
+
   void closeTab(String pageId) {
     final index = state.tabs.indexWhere((tab) => tab.pageId == pageId);
     if (index == -1) return;

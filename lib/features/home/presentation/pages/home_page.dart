@@ -5,6 +5,7 @@ import 'package:ketion/core/presentation/widgets/skeleton_loader.dart';
 import 'package:ketion/core/theme/app_spacing.dart';
 import 'package:ketion/core/theme/app_typography.dart';
 import 'package:ketion/core/theme/breakpoints.dart';
+import 'package:ketion/features/home/presentation/providers/desktop_tabs_provider.dart';
 import 'package:ketion/features/pages/presentation/widgets/list_dialogs.dart';
 import 'package:ketion/features/pages/presentation/widgets/page_tree_section.dart';
 import 'package:ketion/features/reminders/domain/models/reminder_kind.dart'
@@ -127,8 +128,14 @@ class _HomePageState extends ConsumerState<HomePage>
           MediaQuery.of(context).size.width < AppBreakpoints.medium
               ? FloatingActionButton(
                   heroTag: 'home_fab',
-                  tooltip: 'New list',
-                  onPressed: () => unawaited(showCreateListDialog(context, ref)),
+                  tooltip: 'New note',
+                  onPressed: () async {
+                    final page =
+                        await showCreateListAndNoteDialog(context, ref);
+                    if (page != null && context.mounted) {
+                      openEditorNote(context, ref, page.id);
+                    }
+                  },
                   child: const Icon(Icons.add),
                 )
               : null,

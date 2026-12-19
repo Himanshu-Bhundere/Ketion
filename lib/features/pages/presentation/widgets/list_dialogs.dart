@@ -6,12 +6,44 @@ import 'package:ketion/features/home/presentation/providers/home_providers.dart'
 import 'package:ketion/features/pages/domain/entities/page.dart' as entity;
 import 'package:ketion/features/pages/presentation/providers/page_providers.dart';
 
+/// Finds an existing list matching [name] (trimmed, case-insensitive).
+///
+/// Pass [excludeId] when validating a rename so the list doesn't conflict with
+/// itself.
+Collection? findCollectionByName(
+  List<Collection> collections,
+  String name, {
+  String? excludeId,
+}) {
+  final normalized = name.trim().toLowerCase();
+  if (normalized.isEmpty) return null;
+  for (final collection in collections) {
+    if (excludeId != null && collection.id == excludeId) continue;
+    if (collection.name.trim().toLowerCase() == normalized) {
+      return collection;
+    }
+  }
+  return null;
+}
+
+List<Collection> _sortCollections(List<Collection> collections) {
+  return List<Collection>.from(collections)
+    ..sort((a, b) {
+      final cmp = a.createdAt.compareTo(b.createdAt);
+      if (cmp != 0) return cmp;
+      return a.id.compareTo(b.id);
+    });
+}
+
 class _ListNameDialog extends StatefulWidget {
   final String title;
   final String labelText;
   final String? hintText;
   final String confirmLabel;
   final String initialValue;
+  final List<Collection> existingCollections;
+  final String? excludeId;
+  final bool rejectDuplicate;
 
   const _ListNameDialog({
     required this.title,
@@ -19,6 +51,9 @@ class _ListNameDialog extends StatefulWidget {
     required this.confirmLabel,
     this.hintText,
     this.initialValue = '',
+    this.existingCollections = const [],
+    this.excludeId,
+    this.rejectDuplicate = false,
   });
 
   @override
@@ -47,28 +82,63 @@ class _ListNameDialogState extends State<_ListNameDialog> {
       setState(() => _errorText = 'Please enter a list name');
       return;
     }
+    if (widget.rejectDuplicate) {
+      final match = findCollectionByName(
+        widget.existingCollections,
+        trimmed,
+        excludeId: widget.excludeId,
+      );
+      if (match != null) {
+        setState(
+          () => _errorText = 'A list named "${match.name}" already exists',
+        );
+        return;
+      }
+    }
     Navigator.of(context).pop(trimmed);
   }
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final match = !widget.rejectDuplicate
+        ? findCollectionByName(
+            widget.existingCollections,
+            _controller.text,
+            excludeId: widget.excludeId,
+          )
+        : null;
+
     return AlertDialog(
       title: Text(widget.title),
-      content: TextField(
-        controller: _controller,
-        autofocus: true,
-        textInputAction: TextInputAction.done,
-        decoration: InputDecoration(
-          labelText: widget.labelText,
-          hintText: widget.hintText,
-          errorText: _errorText,
-        ),
-        onChanged: (_) {
-          if (_errorText != null) {
-            setState(() => _errorText = null);
-          }
-        },
-        onSubmitted: (_) => _submit(),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          TextField(
+            controller: _controller,
+            autofocus: true,
+            textInputAction: TextInputAction.done,
+            decoration: InputDecoration(
+              labelText: widget.labelText,
+              hintText: widget.hintText,
+              errorText: _errorText,
+            ),
+            onChanged: (_) {
+              setState(() => _errorText = null);
+            },
+            onSubmitted: (_) => _submit(),
+          ),
+          if (match != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              'List "${match.name}" already exists — it will be opened instead of duplicating.',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.primary,
+              ),
+            ),
+          ],
+        ],
       ),
       actions: [
         TextButton(
@@ -84,8 +154,18 @@ class _ListNameDialogState extends State<_ListNameDialog> {
   }
 }
 
+typedef _NewNoteSubmission = ({
+  String name,
+  String blockType,
+  String? collectionId,
+});
+
 class _CreateListAndNoteDialog extends StatefulWidget {
-  const _CreateListAndNoteDialog();
+  final List<Collection> existingCollections;
+
+  const _CreateListAndNoteDialog({
+    required this.existingCollections,
+  });
 
   @override
   State<_CreateListAndNoteDialog> createState() =>
@@ -95,6 +175,7 @@ class _CreateListAndNoteDialog extends StatefulWidget {
 class _CreateListAndNoteDialogState extends State<_CreateListAndNoteDialog> {
   final TextEditingController _controller = TextEditingController();
   String _selectedBlockType = 'text';
+  String? _selectedCollectionId;
   String? _errorText;
 
   @override
@@ -110,54 +191,146 @@ class _CreateListAndNoteDialogState extends State<_CreateListAndNoteDialog> {
       return;
     }
     Navigator.of(context).pop(
-      (name: trimmed, blockType: _selectedBlockType),
+      (
+        name: trimmed,
+        blockType: _selectedBlockType,
+        collectionId: _selectedCollectionId,
+      ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final trimmed = _controller.text.trim();
+    final selectedCollection = _selectedCollectionId == null
+        ? null
+        : widget.existingCollections
+            .where((c) => c.id == _selectedCollectionId)
+            .firstOrNull;
+    final matchedCollection = selectedCollection == null
+        ? findCollectionByName(widget.existingCollections, trimmed)
+        : null;
+
+    final String helperText;
+    final bool highlightHelper;
+    if (selectedCollection != null) {
+      helperText = 'Will add to list "${selectedCollection.name}"';
+      highlightHelper = true;
+    } else if (matchedCollection != null) {
+      helperText =
+          'List "${matchedCollection.name}" already exists — will add note inside it';
+      highlightHelper = true;
+    } else if (trimmed.isNotEmpty) {
+      helperText = 'Will create list "$trimmed" and add note inside';
+      highlightHelper = false;
+    } else {
+      helperText = widget.existingCollections.isEmpty
+          ? 'Creates a matching list and note inside it'
+          : 'Pick an existing list below or type a name';
+      highlightHelper = false;
+    }
+
     return AlertDialog(
       title: const Text('New Note'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          TextField(
-            controller: _controller,
-            autofocus: true,
-            textInputAction: TextInputAction.done,
-            decoration: InputDecoration(
-              labelText: 'Note name',
-              hintText: 'Creates a matching list and note inside it',
-              errorText: _errorText,
-            ),
-            onChanged: (_) {
-              if (_errorText != null) {
-                setState(() => _errorText = null);
-              }
-            },
-            onSubmitted: (_) => _submit(),
-          ),
-          const SizedBox(height: 16),
-          SegmentedButton<String>(
-            segments: const [
-              ButtonSegment(
-                value: 'text',
-                icon: Icon(Icons.description_outlined),
-                label: Text('Note'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TextField(
+              controller: _controller,
+              autofocus: true,
+              textInputAction: TextInputAction.done,
+              decoration: InputDecoration(
+                labelText: 'Note name',
+                hintText: 'e.g., Meeting notes',
+                errorText: _errorText,
               ),
-              ButtonSegment(
-                value: 'checklist',
-                icon: Icon(Icons.check_box_outlined),
-                label: Text('Checklist'),
+              onChanged: (_) {
+                setState(() => _errorText = null);
+              },
+              onSubmitted: (_) => _submit(),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              helperText,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: highlightHelper
+                    ? theme.colorScheme.primary
+                    : theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+            if (widget.existingCollections.isNotEmpty) ...[
+              const SizedBox(height: 16),
+              Text(
+                'Save in list',
+                style: theme.textTheme.labelMedium?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 8),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 150),
+                child: SingleChildScrollView(
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      ChoiceChip(
+                        label: const Text('Auto'),
+                        selected: _selectedCollectionId == null,
+                        onSelected: (_) {
+                          setState(() => _selectedCollectionId = null);
+                        },
+                      ),
+                      for (final collection in widget.existingCollections)
+                        ChoiceChip(
+                          avatar: collection.icon != null &&
+                                  collection.icon!.isNotEmpty
+                              ? Text(
+                                  collection.icon!,
+                                  style: const TextStyle(fontSize: 13),
+                                )
+                              : const Icon(Icons.folder_outlined, size: 16),
+                          label: Text(
+                            collection.name,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          selected: _selectedCollectionId == collection.id,
+                          onSelected: (_) {
+                            setState(
+                              () => _selectedCollectionId = collection.id,
+                            );
+                          },
+                        ),
+                    ],
+                  ),
+                ),
               ),
             ],
-            selected: {_selectedBlockType},
-            onSelectionChanged: (selection) {
-              setState(() => _selectedBlockType = selection.first);
-            },
-          ),
-        ],
+            const SizedBox(height: 16),
+            SegmentedButton<String>(
+              segments: const [
+                ButtonSegment(
+                  value: 'text',
+                  icon: Icon(Icons.description_outlined),
+                  label: Text('Note'),
+                ),
+                ButtonSegment(
+                  value: 'checklist',
+                  icon: Icon(Icons.check_box_outlined),
+                  label: Text('Checklist'),
+                ),
+              ],
+              selected: {_selectedBlockType},
+              onSelectionChanged: (selection) {
+                setState(() => _selectedBlockType = selection.first);
+              },
+            ),
+          ],
+        ),
       ),
       actions: [
         TextButton(
@@ -174,24 +347,59 @@ class _CreateListAndNoteDialogState extends State<_CreateListAndNoteDialog> {
 }
 
 /// Prompts the user for a list name and creates a new [Collection] without
-/// opening the note editor.
+/// opening the note editor. If a list with the same name (case-insensitive)
+/// already exists, reuses and expands it instead of creating a duplicate.
 Future<Collection?> showCreateListDialog(
   BuildContext context,
   WidgetRef ref, {
   bool expandSidebar = false,
 }) async {
   final messenger = ScaffoldMessenger.maybeOf(context);
+  List<Collection> existingCollections;
+  try {
+    existingCollections =
+        _sortCollections(await ref.read(collectionsFutureProvider.future));
+  } catch (_) {
+    existingCollections = const [];
+  }
+  if (!context.mounted) return null;
+
   final name = await showDialog<String>(
     context: context,
-    builder: (_) => const _ListNameDialog(
+    builder: (_) => _ListNameDialog(
       title: 'New List',
       labelText: 'List name',
       hintText: 'e.g., Work, Personal, Ideas',
       confirmLabel: 'Create',
+      existingCollections: existingCollections,
     ),
   );
 
   if (name == null || name.isEmpty) return null;
+
+  List<Collection> latestCollections;
+  try {
+    latestCollections =
+        _sortCollections(await ref.read(collectionsFutureProvider.future));
+  } catch (_) {
+    latestCollections = existingCollections;
+  }
+
+  final existing = findCollectionByName(latestCollections, name);
+  if (existing != null) {
+    final expanded = Set<String>.from(ref.read(expandedPageIdsProvider));
+    expanded.add(existing.id);
+    ref.read(expandedPageIdsProvider.notifier).state = expanded;
+    if (expandSidebar) {
+      ref.read(desktopSidebarHomeExpandedProvider.notifier).state = true;
+    } else {
+      ref.read(homePagesSectionExpandedProvider.notifier).state = true;
+    }
+    messenger?.showSnackBar(
+      SnackBar(content: Text('List "${existing.name}" already exists')),
+    );
+    return existing;
+  }
 
   final result = await ref.read(createCollectionUseCaseProvider)(name: name);
   return result.fold(
@@ -221,6 +429,15 @@ Future<bool> showRenameListDialog(
   Collection collection,
 ) async {
   final messenger = ScaffoldMessenger.maybeOf(context);
+  List<Collection> existingCollections;
+  try {
+    existingCollections =
+        _sortCollections(await ref.read(collectionsFutureProvider.future));
+  } catch (_) {
+    existingCollections = const [];
+  }
+  if (!context.mounted) return false;
+
   final newName = await showDialog<String>(
     context: context,
     builder: (_) => _ListNameDialog(
@@ -228,6 +445,9 @@ Future<bool> showRenameListDialog(
       labelText: 'List name',
       confirmLabel: 'Save',
       initialValue: collection.name,
+      existingCollections: existingCollections,
+      excludeId: collection.id,
+      rejectDuplicate: true,
     ),
   );
 
@@ -334,35 +554,71 @@ Future<bool> confirmAndDeleteList(
   );
 }
 
-/// Prompts for a note name, creates a list with that same name, creates the
-/// note (or checklist) inside that list, and returns the created [entity.Page].
+/// Prompts for a note name and optional existing list selection.
+///
+/// If the user selects an existing list, adds the note inside it. Otherwise,
+/// if a list with the same name (case-insensitive) already exists, reuses that
+/// existing list instead of creating a duplicate.
 Future<entity.Page?> showCreateListAndNoteDialog(
   BuildContext context,
   WidgetRef ref, {
   bool expandSidebar = false,
 }) async {
   final messenger = ScaffoldMessenger.maybeOf(context);
-  final submission = await showDialog<({String name, String blockType})>(
+  List<Collection> existingCollections;
+  try {
+    existingCollections =
+        _sortCollections(await ref.read(collectionsFutureProvider.future));
+  } catch (_) {
+    existingCollections = const [];
+  }
+  if (!context.mounted) return null;
+
+  final submission = await showDialog<_NewNoteSubmission>(
     context: context,
-    builder: (_) => const _CreateListAndNoteDialog(),
+    builder: (_) => _CreateListAndNoteDialog(
+      existingCollections: existingCollections,
+    ),
   );
 
   if (submission == null) return null;
 
-  final collectionResult = await ref.read(createCollectionUseCaseProvider)(
-    name: submission.name,
-  );
-  if (collectionResult.isError) {
-    messenger?.showSnackBar(
-      SnackBar(
-        content: Text(
-          'Failed to create list: ${collectionResult.failureOrNull?.message}',
-        ),
-      ),
-    );
-    return null;
+  List<Collection> latestCollections;
+  try {
+    latestCollections =
+        _sortCollections(await ref.read(collectionsFutureProvider.future));
+  } catch (_) {
+    latestCollections = existingCollections;
   }
-  final collection = collectionResult.valueOrNull!;
+
+  Collection? targetCollection;
+  var reusedExistingList = false;
+  if (submission.collectionId != null) {
+    targetCollection = latestCollections
+        .where((c) => c.id == submission.collectionId)
+        .firstOrNull;
+    reusedExistingList = targetCollection != null;
+  } else {
+    targetCollection = findCollectionByName(latestCollections, submission.name);
+    reusedExistingList = targetCollection != null;
+  }
+
+  if (targetCollection == null) {
+    final collectionResult = await ref.read(createCollectionUseCaseProvider)(
+      name: submission.name,
+    );
+    if (collectionResult.isError) {
+      messenger?.showSnackBar(
+        SnackBar(
+          content: Text(
+            'Failed to create list: ${collectionResult.failureOrNull?.message}',
+          ),
+        ),
+      );
+      return null;
+    }
+    targetCollection = collectionResult.valueOrNull!;
+  }
 
   final pageResult = await ref.read(createPageUseCaseProvider)(
     title: submission.name,
@@ -382,11 +638,11 @@ Future<entity.Page?> showCreateListAndNoteDialog(
 
   await ref.read(assignCollectionToPageUseCaseProvider)(
     page.id,
-    collection.id,
+    targetCollection.id,
   );
 
   final expanded = Set<String>.from(ref.read(expandedPageIdsProvider));
-  expanded.add(collection.id);
+  expanded.add(targetCollection.id);
   ref.read(expandedPageIdsProvider.notifier).state = expanded;
   if (expandSidebar) {
     ref.read(desktopSidebarHomeExpandedProvider.notifier).state = true;
@@ -401,6 +657,16 @@ Future<entity.Page?> showCreateListAndNoteDialog(
   ref.invalidate(favoritePagesProvider);
   ref.invalidate(pageProvider(page.id));
   ref.invalidate(pageCollectionsFutureProvider(page.id));
+
+  if (reusedExistingList && submission.collectionId == null) {
+    messenger?.showSnackBar(
+      SnackBar(
+        content: Text(
+          'Added "${page.title}" to existing list "${targetCollection.name}"',
+        ),
+      ),
+    );
+  }
 
   return page;
 }

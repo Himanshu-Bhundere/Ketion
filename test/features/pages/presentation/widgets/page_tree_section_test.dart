@@ -6,8 +6,26 @@ import 'package:ketion/features/collections/domain/entities/collection.dart';
 import 'package:ketion/features/collections/domain/repositories/collection_repository.dart';
 import 'package:ketion/features/collections/presentation/providers/collection_providers.dart';
 import 'package:ketion/features/pages/domain/entities/page.dart' as entity;
+import 'package:ketion/features/pages/domain/repositories/page_repository.dart';
 import 'package:ketion/features/pages/presentation/providers/page_providers.dart';
+import 'package:ketion/features/pages/presentation/widgets/list_dialogs.dart';
 import 'package:ketion/features/pages/presentation/widgets/page_tree_section.dart';
+
+class _FakePageRepository implements PageRepository {
+  final List<entity.Page> createdPages = [];
+
+  @override
+  Future<Result<void>> createPage(
+    entity.Page page, {
+    String initialBlockType = 'text',
+  }) async {
+    createdPages.add(page);
+    return const Success(null);
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
 
 class _FakeCollectionRepository implements CollectionRepository {
   final List<Collection> collections = [];
@@ -286,4 +304,118 @@ void main() {
     expect(repo.pageIdsByCollection['c-b'], equals({'n-1'}));
     expect(find.text('Move Me'), findsOneWidget);
   });
+
+  test('findCollectionByName matches case-insensitively and honors excludeId',
+      () {
+    final collections = [
+      Collection(id: 'c-1', name: 'Work', createdAt: base, updatedAt: base),
+      Collection(id: 'c-2', name: 'Personal', createdAt: base, updatedAt: base),
+    ];
+
+    expect(findCollectionByName(collections, '  work ')?.id, 'c-1');
+    expect(
+      findCollectionByName(collections, 'Work', excludeId: 'c-1'),
+      isNull,
+    );
+    expect(findCollectionByName(collections, 'Ideas'), isNull);
+  });
+
+  testWidgets(
+    'showCreateListAndNoteDialog displays existing lists and reuses selected or matching list',
+    (tester) async {
+      final colRepo = _FakeCollectionRepository()
+        ..collections.addAll([
+          Collection(id: 'c-w', name: 'Work', createdAt: base, updatedAt: base),
+          Collection(
+            id: 'c-p',
+            name: 'Personal',
+            createdAt: base.add(const Duration(minutes: 1)),
+            updatedAt: base.add(const Duration(minutes: 1)),
+          ),
+        ]);
+      final pageRepo = _FakePageRepository();
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            collectionRepositoryProvider.overrideWithValue(colRepo),
+            pageRepositoryProvider.overrideWithValue(pageRepo),
+          ],
+          child: MaterialApp(
+            home: Scaffold(
+              body: Consumer(
+                builder: (context, ref, _) => Column(
+                  children: [
+                    ElevatedButton(
+                      onPressed: () =>
+                          showCreateListAndNoteDialog(context, ref),
+                      child: const Text('Open New Note'),
+                    ),
+                    ElevatedButton(
+                      onPressed: () => showCreateListDialog(context, ref),
+                      child: const Text('Open New List'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      // 1) Selecting an existing list chip places a differently named note inside it.
+      await tester.tap(find.text('Open New Note'));
+      await tester.pumpAndSettle();
+
+      expect(find.widgetWithText(ChoiceChip, 'Work'), findsOneWidget);
+      expect(find.widgetWithText(ChoiceChip, 'Personal'), findsOneWidget);
+
+      await tester.tap(find.widgetWithText(ChoiceChip, 'Work'));
+      await tester.enterText(find.byType(TextField), 'Q1 Plan');
+      await tester.tap(find.widgetWithText(FilledButton, 'Create'));
+      await tester.pumpAndSettle();
+
+      expect(colRepo.collections.length, 2);
+      expect(pageRepo.createdPages.single.title, 'Q1 Plan');
+      expect(
+        colRepo.pageIdsByCollection['c-w'],
+        equals({pageRepo.createdPages.single.id}),
+      );
+
+      // 2) Typing same name in Auto mode reuses existing list instead of duplicating.
+      await tester.tap(find.text('Open New Note'));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextField), 'personal');
+      await tester.pump();
+      expect(
+        find.textContaining('already exists — will add note inside it'),
+        findsOneWidget,
+      );
+      await tester.tap(find.widgetWithText(FilledButton, 'Create'));
+      await tester.pumpAndSettle();
+
+      expect(colRepo.collections.length, 2);
+      expect(pageRepo.createdPages.length, 2);
+      expect(
+        colRepo.pageIdsByCollection['c-p'],
+        equals({pageRepo.createdPages.last.id}),
+      );
+
+      // 3) Pages + dialog with duplicate name does not create a duplicate list.
+      await tester.tap(find.text('Open New List'));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextField), '  WORK ');
+      await tester.pump();
+      expect(
+        find.textContaining('already exists — it will be opened instead'),
+        findsOneWidget,
+      );
+      await tester.tap(find.widgetWithText(FilledButton, 'Create'));
+      await tester.pumpAndSettle();
+
+      expect(colRepo.collections.length, 2);
+    },
+  );
 }

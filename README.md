@@ -8,9 +8,9 @@ Ketion is a modern, offline-first, cross-platform note-taking and knowledge base
 
 ### 1. Block-Based Rich Text Editor
 * **Modular Block Architecture:** Headings, paragraphs, task lists / checkboxes, numbered and bulleted lists, toggles, tables (with bold heading rows), quotes, dividers, callouts, and web link blocks (`webLink`).
-* **Multimedia Blocks:** Inline images, native video playback (`video_player` / `video_player_win`), audio player (`just_audio`) with inline captions and duration/scrubbing controls, and PDF/file attachments.
+* **Multimedia Blocks:** Inline images, native video playback (`video_player` / `video_player_win`), audio player (`just_audio`) with inline captions and duration/scrubbing controls, and PDF/file attachments, with live upload/download progress overlays and modal progress indicators for local saves.
 * **Math & Code:** LaTeX / KaTeX mathematical equations (`flutter_math_fork`) and syntax-highlighted code blocks.
-* **Interactive Editing & Reordering:** Reorder blocks with native desktop and mobile drag gestures, floating formatting/reordering toolbar on mobile and focused desktop views, improved tap-to-focus and toggle exit handling, and resilient offline mutation persistence.
+* **Interactive Editing & Reordering:** Reorder blocks with native desktop and mobile drag gestures, floating formatting/reordering toolbar on mobile and focused desktop views, cross-platform Backspace deletion for embedded image, video, audio, PDF, and file blocks, improved tap-to-focus and toggle exit handling, and resilient offline mutation persistence.
 
 ### 2. Universal Cross-Platform Share Target
 * **iOS Share Extension (`KetionShareExtension`):** Native App Extension accepting images, videos/movies (`public.movie`, `public.video`, `com.apple.quicktime-movie`), PDFs, URLs, and plain text directly from Apple Photos, Safari, Instagram, Files, and third-party apps via dynamic App Group resolution (`group.com.example.ketion`) with chunked pasteboard ingestion, iCloud file coordination, and `ketion://share` fallback handling.
@@ -25,9 +25,10 @@ Ketion is a modern, offline-first, cross-platform note-taking and knowledge base
 
 ### 4. Offline-First Storage & Cloud Synchronization
 * **Local-First Database:** Powered by Drift (SQLite) with SQLite FTS5 for instant full-text search across all notes, tags, and block content (automatically cleared when navigating away).
-* **Favorites & Organization:** Dedicated Favorites filter toggle on the All Notes page, plus collections, multi-colored tags, and trash/restore support.
+* **Lists, Favorites & Organization:** Notion-style synced lists (`collections` / `page_collections`) on Home alongside Today's Schedule (all notes remain accessible on the Notes page), with independent expand/collapse toggles for Homepage **Pages** and Windows sidebar **Home**, list renaming, non-empty list deletion guards, drag-and-drop note moves between lists, an existing-list picker when creating notes, case-insensitive duplicate-list reuse, Favorites filtering, multi-colored tags, and trash/restore support.
+* **Windows Tabbed Editor:** Open, switch, close (with save/flush guards), and drag-reorder multiple note tabs inside the desktop workspace without hiding the sidebar.
 * **Backup & Restore:** Packages the SQLite database and media attachments into a ZIP archive with safe pending-restore handling on restart.
-* **Google Drive Sync:** Bidirectional background and manual sync via Google Drive API with automatic conflict resolution and offline write queues.
+* **Google Drive Sync:** Bidirectional background and manual sync via Google Drive API with automatic conflict resolution, offline write queues, streamed attachment upload/download progress (reporting success only after remote media downloads complete), off-thread image optimization without duplicate local thumbnails, reference-counted local and remote Drive deletion when removing blocks or emptying Trash, cooperative cancellation with disabled sync/sign-out controls while active, sync-guard dialogs before deleting notes or media mid-sync, and iOS fresh-install Keychain auth clearing.
 
 ### 5. Native Android Widgets
 * **Quick Note Widget:** One-tap entry into a new note from the home screen.
@@ -59,6 +60,7 @@ lib/
     ├── blocks/            # Domain entities and state for content blocks
     ├── collections/       # Folder and notebook management
     ├── editor/            # SuperEditor integration and custom block builders
+    ├── home/              # Home workspace state, desktop tabs, and list toggles
     ├── import_export/     # PDF, Markdown, and HTML generators
     ├── incoming_share/    # Unified share receiver coordinator and providers
     ├── media/             # Image/audio/video pickers and local cache storage

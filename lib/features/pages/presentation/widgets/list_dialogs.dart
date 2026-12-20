@@ -26,6 +26,26 @@ Collection? findCollectionByName(
   return null;
 }
 
+/// Finds an active note in [notes] matching [title] (trimmed, case-insensitive).
+///
+/// Pass [excludePageId] when renaming or moving an existing note so it doesn't
+/// conflict with itself.
+entity.Page? findDuplicateNoteInCollection(
+  List<entity.Page> notes,
+  String title, {
+  String? excludePageId,
+}) {
+  final normalized = title.trim().toLowerCase();
+  if (normalized.isEmpty) return null;
+  for (final note in notes) {
+    if (excludePageId != null && note.id == excludePageId) continue;
+    if (note.title.trim().toLowerCase() == normalized) {
+      return note;
+    }
+  }
+  return null;
+}
+
 List<Collection> _sortCollections(List<Collection> collections) {
   return List<Collection>.from(collections)
     ..sort((a, b) {
@@ -162,9 +182,13 @@ typedef _NewNoteSubmission = ({
 
 class _CreateListAndNoteDialog extends StatefulWidget {
   final List<Collection> existingCollections;
+  final Map<String, List<entity.Page>> notesByCollection;
+  final Collection? lockedCollection;
 
   const _CreateListAndNoteDialog({
     required this.existingCollections,
+    this.notesByCollection = const {},
+    this.lockedCollection,
   });
 
   @override
@@ -179,9 +203,34 @@ class _CreateListAndNoteDialogState extends State<_CreateListAndNoteDialog> {
   String? _errorText;
 
   @override
+  void initState() {
+    super.initState();
+    _selectedCollectionId = widget.lockedCollection?.id;
+  }
+
+  @override
   void dispose() {
     _controller.dispose();
     super.dispose();
+  }
+
+  Collection? _resolveTargetCollection(String trimmedName) {
+    if (widget.lockedCollection != null) {
+      return widget.lockedCollection;
+    }
+    if (_selectedCollectionId != null) {
+      return widget.existingCollections
+          .where((c) => c.id == _selectedCollectionId)
+          .firstOrNull;
+    }
+    return findCollectionByName(widget.existingCollections, trimmedName);
+  }
+
+  entity.Page? _findDuplicateInTarget(String trimmedName) {
+    final target = _resolveTargetCollection(trimmedName);
+    if (target == null) return null;
+    final notes = widget.notesByCollection[target.id] ?? const <entity.Page>[];
+    return findDuplicateNoteInCollection(notes, trimmedName);
   }
 
   void _submit() {
@@ -190,11 +239,20 @@ class _CreateListAndNoteDialogState extends State<_CreateListAndNoteDialog> {
       setState(() => _errorText = 'Please enter a note name');
       return;
     }
+    final duplicate = _findDuplicateInTarget(trimmed);
+    if (duplicate != null) {
+      final target = _resolveTargetCollection(trimmed)!;
+      setState(
+        () => _errorText =
+            'A note named "${duplicate.title}" already exists in "${target.name}"',
+      );
+      return;
+    }
     Navigator.of(context).pop(
       (
         name: trimmed,
         blockType: _selectedBlockType,
-        collectionId: _selectedCollectionId,
+        collectionId: widget.lockedCollection?.id ?? _selectedCollectionId,
       ),
     );
   }
@@ -203,14 +261,19 @@ class _CreateListAndNoteDialogState extends State<_CreateListAndNoteDialog> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final trimmed = _controller.text.trim();
-    final selectedCollection = _selectedCollectionId == null
-        ? null
-        : widget.existingCollections
-            .where((c) => c.id == _selectedCollectionId)
-            .firstOrNull;
+    final isLocked = widget.lockedCollection != null;
+    final selectedCollection = isLocked
+        ? widget.lockedCollection
+        : (_selectedCollectionId == null
+            ? null
+            : widget.existingCollections
+                .where((c) => c.id == _selectedCollectionId)
+                .firstOrNull);
     final matchedCollection = selectedCollection == null
         ? findCollectionByName(widget.existingCollections, trimmed)
         : null;
+    final duplicateInTarget =
+        trimmed.isNotEmpty ? _findDuplicateInTarget(trimmed) : null;
 
     final String helperText;
     final bool highlightHelper;
@@ -231,8 +294,18 @@ class _CreateListAndNoteDialogState extends State<_CreateListAndNoteDialog> {
       highlightHelper = false;
     }
 
+    final liveErrorText = _errorText ??
+        (duplicateInTarget != null
+            ? 'A note named "${duplicateInTarget.title}" already exists in '
+                '"${(selectedCollection ?? matchedCollection)!.name}"'
+            : null);
+
     return AlertDialog(
-      title: const Text('New Note'),
+      title: Text(
+        isLocked
+            ? 'New Note in "${widget.lockedCollection!.name}"'
+            : 'New Note',
+      ),
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -245,7 +318,7 @@ class _CreateListAndNoteDialogState extends State<_CreateListAndNoteDialog> {
               decoration: InputDecoration(
                 labelText: 'Note name',
                 hintText: 'e.g., Meeting notes',
-                errorText: _errorText,
+                errorText: liveErrorText,
               ),
               onChanged: (_) {
                 setState(() => _errorText = null);
@@ -261,7 +334,7 @@ class _CreateListAndNoteDialogState extends State<_CreateListAndNoteDialog> {
                     : theme.colorScheme.onSurfaceVariant,
               ),
             ),
-            if (widget.existingCollections.isNotEmpty) ...[
+            if (!isLocked && widget.existingCollections.isNotEmpty) ...[
               const SizedBox(height: 16),
               Text(
                 'Save in list',
@@ -563,6 +636,7 @@ Future<entity.Page?> showCreateListAndNoteDialog(
   BuildContext context,
   WidgetRef ref, {
   bool expandSidebar = false,
+  Collection? lockedCollection,
 }) async {
   final messenger = ScaffoldMessenger.maybeOf(context);
   List<Collection> existingCollections;
@@ -572,12 +646,20 @@ Future<entity.Page?> showCreateListAndNoteDialog(
   } catch (_) {
     existingCollections = const [];
   }
+  Map<String, List<entity.Page>> notesByCollection;
+  try {
+    notesByCollection = await ref.read(listPagesMapProvider.future);
+  } catch (_) {
+    notesByCollection = const {};
+  }
   if (!context.mounted) return null;
 
   final submission = await showDialog<_NewNoteSubmission>(
     context: context,
     builder: (_) => _CreateListAndNoteDialog(
       existingCollections: existingCollections,
+      notesByCollection: notesByCollection,
+      lockedCollection: lockedCollection,
     ),
   );
 
@@ -590,17 +672,44 @@ Future<entity.Page?> showCreateListAndNoteDialog(
   } catch (_) {
     latestCollections = existingCollections;
   }
+  Map<String, List<entity.Page>> latestNotesByCollection;
+  try {
+    latestNotesByCollection = await ref.read(listPagesMapProvider.future);
+  } catch (_) {
+    latestNotesByCollection = notesByCollection;
+  }
 
   Collection? targetCollection;
   var reusedExistingList = false;
   if (submission.collectionId != null) {
     targetCollection = latestCollections
         .where((c) => c.id == submission.collectionId)
-        .firstOrNull;
+        .firstOrNull ??
+        (lockedCollection?.id == submission.collectionId
+            ? lockedCollection
+            : null);
     reusedExistingList = targetCollection != null;
   } else {
     targetCollection = findCollectionByName(latestCollections, submission.name);
     reusedExistingList = targetCollection != null;
+  }
+
+  if (targetCollection != null) {
+    final duplicate = findDuplicateNoteInCollection(
+      latestNotesByCollection[targetCollection.id] ?? const [],
+      submission.name,
+    );
+    if (duplicate != null) {
+      messenger?.showSnackBar(
+        SnackBar(
+          content: Text(
+            'A note named "${duplicate.title}" already exists in '
+            '"${targetCollection.name}"',
+          ),
+        ),
+      );
+      return null;
+    }
   }
 
   if (targetCollection == null) {
@@ -683,6 +792,26 @@ Future<void> moveNoteBetweenLists(
 }) async {
   if (fromCollectionId == toCollectionId) return;
   final messenger = ScaffoldMessenger.maybeOf(context);
+
+  try {
+    final notesMap = await ref.read(listPagesMapProvider.future);
+    final targetNotes = notesMap[toCollectionId] ?? const <entity.Page>[];
+    final duplicate = findDuplicateNoteInCollection(
+      targetNotes,
+      page.title,
+      excludePageId: page.id,
+    );
+    if (duplicate != null) {
+      messenger?.showSnackBar(
+        SnackBar(
+          content: Text(
+            'Cannot move: "${page.title}" already exists in "$targetListName".',
+          ),
+        ),
+      );
+      return;
+    }
+  } catch (_) {}
 
   final removeResult = await ref.read(removeCollectionFromPageUseCaseProvider)(
     page.id,

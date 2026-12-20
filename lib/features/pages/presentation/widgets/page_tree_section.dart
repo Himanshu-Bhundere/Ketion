@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:ketion/core/presentation/widgets/create_action_sheet.dart';
 import 'package:ketion/core/theme/app_spacing.dart';
 import 'package:ketion/core/theme/app_typography.dart';
 import 'package:ketion/features/collections/domain/entities/collection.dart';
@@ -50,25 +49,18 @@ class PageTreeSection extends ConsumerWidget {
     WidgetRef ref,
     Collection collection,
   ) async {
-    final page = await CreateActionSheet.show(
+    final page = await showCreateListAndNoteDialog(
       context,
-      collectionId: collection.id,
+      ref,
+      expandSidebar: useSidebarExpansion,
+      lockedCollection: collection,
     );
     if (page == null || !context.mounted) return;
 
-    final expanded = Set<String>.from(ref.read(expandedPageIdsProvider));
-    expanded.add(collection.id);
-    ref.read(expandedPageIdsProvider.notifier).state = expanded;
-    if (useSidebarExpansion) {
-      ref.read(desktopSidebarHomeExpandedProvider.notifier).state = true;
-    } else {
-      ref.read(homePagesSectionExpandedProvider.notifier).state = true;
-    }
-
     if (onOpenPage != null) {
-      onOpenPage!(page, focusTitle: true);
+      onOpenPage!(page);
     } else {
-      openEditorNote(context, ref, page.id, focusTitle: true);
+      openEditorNote(context, ref, page.id);
     }
   }
 

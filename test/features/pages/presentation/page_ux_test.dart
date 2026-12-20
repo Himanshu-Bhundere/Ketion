@@ -110,5 +110,131 @@ void main() {
         expect(find.text('Editor: win-note-1'), findsOneWidget);
       },
     );
+
+    testWidgets(
+      'Multi-select deletes selected notes and leaves unselected notes intact',
+      (tester) async {
+        final now = DateTime.now().toUtc();
+        for (var i = 1; i <= 3; i++) {
+          await pageRepo.createPage(
+            Page(
+              id: 'ms-$i',
+              title: 'Note $i',
+              createdAt: now.add(Duration(minutes: i)),
+              updatedAt: now.add(Duration(minutes: i)),
+            ),
+          );
+        }
+
+        await pumpNotesPage(tester);
+        expect(find.text('Note 1'), findsOneWidget);
+        expect(find.text('Note 2'), findsOneWidget);
+        expect(find.text('Note 3'), findsOneWidget);
+
+        await tester.tap(find.byTooltip('Select notes'));
+        await tester.pumpAndSettle();
+        expect(find.text('0 selected'), findsOneWidget);
+
+        await tester.tap(find.text('Note 1'));
+        await tester.tap(find.text('Note 3'));
+        await tester.pumpAndSettle();
+        expect(find.text('2 selected'), findsOneWidget);
+        expect(find.text('Delete (2)'), findsOneWidget);
+
+        await tester.tap(find.text('Delete (2)'));
+        await tester.pumpAndSettle();
+        expect(find.text('Delete 2 notes?'), findsOneWidget);
+
+        await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Note 1'), findsNothing);
+        expect(find.text('Note 2'), findsOneWidget);
+        expect(find.text('Note 3'), findsNothing);
+        expect(find.text('All Notes'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'Long-press selects note, Select all toggles, and deleting all empties list',
+      (tester) async {
+        final now = DateTime.now().toUtc();
+        for (var i = 1; i <= 2; i++) {
+          await pageRepo.createPage(
+            Page(
+              id: 'all-$i',
+              title: 'Bulk $i',
+              createdAt: now.add(Duration(minutes: i)),
+              updatedAt: now.add(Duration(minutes: i)),
+            ),
+          );
+        }
+
+        await pumpNotesPage(tester);
+
+        await tester.longPress(find.text('Bulk 1'));
+        await tester.pumpAndSettle();
+        expect(find.text('1 selected'), findsOneWidget);
+
+        await tester.tap(find.text('Select all'));
+        await tester.pumpAndSettle();
+        expect(find.text('2 selected'), findsOneWidget);
+        expect(find.text('Deselect all'), findsOneWidget);
+
+        await tester.tap(find.text('Deselect all'));
+        await tester.pumpAndSettle();
+        expect(find.text('0 selected'), findsOneWidget);
+
+        await tester.tap(find.text('Select all'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Delete (2)'));
+        await tester.pumpAndSettle();
+        expect(find.text('Delete all 2 notes?'), findsOneWidget);
+
+        await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('No notes yet'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'Grid view supports multi-select deletion',
+      (tester) async {
+        final now = DateTime.now().toUtc();
+        for (var i = 1; i <= 2; i++) {
+          await pageRepo.createPage(
+            Page(
+              id: 'grid-$i',
+              title: 'Grid Note $i',
+              createdAt: now.add(Duration(minutes: i)),
+              updatedAt: now.add(Duration(minutes: i)),
+            ),
+          );
+        }
+
+        await pumpNotesPage(tester);
+        await tester.tap(find.byIcon(Icons.grid_view));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byTooltip('Select notes'));
+        await tester.pumpAndSettle();
+        expect(find.byType(Checkbox), findsNWidgets(2));
+
+        await tester.tap(find.text('Grid Note 1'));
+        await tester.pumpAndSettle();
+        expect(find.text('1 selected'), findsOneWidget);
+
+        await tester.tap(find.text('Delete (1)'));
+        await tester.pumpAndSettle();
+        expect(find.text('Delete 1 note?'), findsOneWidget);
+
+        await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Grid Note 1'), findsNothing);
+        expect(find.text('Grid Note 2'), findsOneWidget);
+      },
+    );
   });
 }

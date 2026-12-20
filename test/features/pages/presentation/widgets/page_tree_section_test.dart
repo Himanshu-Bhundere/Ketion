@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ketion/core/errors/failures.dart';
 import 'package:ketion/core/utils/result.dart';
 import 'package:ketion/features/collections/domain/entities/collection.dart';
 import 'package:ketion/features/collections/domain/repositories/collection_repository.dart';
@@ -13,6 +14,14 @@ import 'package:ketion/features/pages/presentation/widgets/page_tree_section.dar
 
 class _FakePageRepository implements PageRepository {
   final List<entity.Page> createdPages = [];
+  final Map<String, entity.Page> pagesById = {};
+  final Set<String> deletedPageIds = {};
+
+  void seed(List<entity.Page> pages) {
+    for (final p in pages) {
+      pagesById[p.id] = p;
+    }
+  }
 
   @override
   Future<Result<void>> createPage(
@@ -20,6 +29,29 @@ class _FakePageRepository implements PageRepository {
     String initialBlockType = 'text',
   }) async {
     createdPages.add(page);
+    pagesById[page.id] = page;
+    return const Success(null);
+  }
+
+  @override
+  Future<Result<entity.Page>> getPage(String id) async {
+    final page = pagesById[id];
+    if (page == null || deletedPageIds.contains(id)) {
+      return Error(StorageFailure('Page not found: $id'));
+    }
+    return Success(page);
+  }
+
+  @override
+  Future<Result<void>> updatePage(entity.Page page) async {
+    pagesById[page.id] = page;
+    return const Success(null);
+  }
+
+  @override
+  Future<Result<void>> deletePage(String id) async {
+    deletedPageIds.add(id);
+    pagesById.remove(id);
     return const Success(null);
   }
 
@@ -111,20 +143,25 @@ void main() {
   Widget buildTreeHarness({
     required _FakeCollectionRepository repo,
     required List<entity.Page> pages,
+    _FakePageRepository? pageRepo,
+    bool compact = false,
     void Function(entity.Page page, {bool focusTitle})? onOpenPage,
   }) {
-    final pageById = {for (final p in pages) p.id: p};
+    final activePageRepo = pageRepo ?? (_FakePageRepository()..seed(pages));
     return ProviderScope(
       overrides: [
         collectionRepositoryProvider.overrideWithValue(repo),
-        allPagesProvider.overrideWith((ref) async => pages),
+        pageRepositoryProvider.overrideWithValue(activePageRepo),
+        allPagesProvider.overrideWith(
+          (ref) async => activePageRepo.pagesById.values.toList(),
+        ),
         listPagesMapProvider.overrideWith((ref) async {
           final cols = await ref.watch(collectionsFutureProvider.future);
           final result = <String, List<entity.Page>>{};
           for (final c in cols) {
             final ids = repo.pageIdsByCollection[c.id] ?? const <String>{};
             result[c.id] = ids
-                .map((id) => pageById[id])
+                .map((id) => activePageRepo.pagesById[id])
                 .whereType<entity.Page>()
                 .toList();
           }
@@ -135,6 +172,8 @@ void main() {
         home: Scaffold(
           body: PageTreeSection(
             headerLabel: 'Pages',
+            compact: compact,
+            showHeader: !compact,
             onOpenPage: onOpenPage,
           ),
         ),
@@ -496,6 +535,89 @@ void main() {
         colRepo.pageIdsByCollection['c-p'],
         equals({pageRepo.createdPages.single.id}),
       );
+    },
+  );
+
+  testWidgets(
+    'note three-dot menu renames with duplicate validation and deletes note after confirmation',
+    (tester) async {
+      final colRepo = _FakeCollectionRepository()
+        ..collections.add(
+          Collection(id: 'c-1', name: 'Work', createdAt: base, updatedAt: base),
+        );
+      final noteA = entity.Page(
+        id: 'n-a',
+        title: 'Alpha',
+        createdAt: base,
+        updatedAt: base,
+      );
+      final noteB = entity.Page(
+        id: 'n-b',
+        title: 'Beta',
+        createdAt: base.add(const Duration(minutes: 1)),
+        updatedAt: base.add(const Duration(minutes: 1)),
+      );
+      colRepo.pageIdsByCollection['c-1'] = {'n-a', 'n-b'};
+      final pageRepo = _FakePageRepository()..seed([noteA, noteB]);
+
+      await tester.pumpWidget(
+        buildTreeHarness(
+          repo: colRepo,
+          pages: [noteA, noteB],
+          pageRepo: pageRepo,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Expand Work list -> both notes show three-dot menus.
+      await tester.tap(find.text('Work'));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Note options'), findsNWidgets(2));
+
+      // Open Alpha's menu -> Rename note.
+      await tester.tap(find.byTooltip('Note options').first);
+      await tester.pumpAndSettle();
+      expect(find.text('Rename note'), findsOneWidget);
+      expect(find.text('Delete note'), findsOneWidget);
+      await tester.tap(find.text('Rename note'));
+      await tester.pumpAndSettle();
+
+      // Duplicate name in same list is rejected.
+      await tester.enterText(find.byType(TextField), 'beta');
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('A note named "Beta" already exists in "Work"'),
+        findsOneWidget,
+      );
+
+      // Unique name succeeds and updates the tree.
+      await tester.enterText(find.byType(TextField), 'Alpha Updated');
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.pumpAndSettle();
+      expect(find.text('Alpha Updated'), findsOneWidget);
+      expect(pageRepo.pagesById['n-a']?.title, equals('Alpha Updated'));
+
+      // Delete note: cancel keeps it, confirm moves it to Trash.
+      await tester.tap(find.byTooltip('Note options').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Delete note'));
+      await tester.pumpAndSettle();
+      expect(find.text('Delete note?'), findsOneWidget);
+      await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+      await tester.pumpAndSettle();
+      expect(find.text('Alpha Updated'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Note options').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Delete note'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
+      await tester.pumpAndSettle();
+
+      expect(pageRepo.deletedPageIds, contains('n-a'));
+      expect(find.text('Alpha Updated'), findsNothing);
+      expect(find.text('Beta'), findsOneWidget);
     },
   );
 }

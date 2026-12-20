@@ -1133,5 +1133,106 @@ void main() {
       expect(remoteNew.driveFileId, 'drive-new-456');
       expect(remoteNew.uploadStatus.toLowerCase(), 'uploaded');
     });
+
+    test(
+      'deduplicateCollectionsByName merges cross-device Work collections into canonical winner and redirects stale links',
+      () async {
+        final t1 = DateTime.utc(2026, 12, 18, 10, 0);
+        final t2 = DateTime.utc(2026, 12, 18, 11, 0);
+
+        await database.into(database.collections).insert(
+              CollectionsCompanion.insert(
+                id: 'col-ios-work',
+                name: 'Work',
+                createdAt: Value(t1),
+                updatedAt: Value(t1),
+              ),
+            );
+        await database.into(database.collections).insert(
+              CollectionsCompanion.insert(
+                id: 'col-win-work',
+                name: ' work ',
+                createdAt: Value(t2),
+                updatedAt: Value(t2),
+              ),
+            );
+        await database.into(database.collections).insert(
+              CollectionsCompanion.insert(
+                id: 'col-win-personal',
+                name: 'Personal',
+                createdAt: Value(t2),
+                updatedAt: Value(t2),
+              ),
+            );
+
+        for (final pid in ['p1', 'p2', 'p3']) {
+          await database.into(database.pages).insert(
+                PagesCompanion.insert(
+                  id: pid,
+                  title: Value('Note $pid'),
+                  createdAt: t1,
+                  updatedAt: t1,
+                ),
+              );
+        }
+
+        await database.into(database.pageCollections).insert(
+              PageCollectionsCompanion.insert(
+                pageId: 'p1',
+                collectionId: 'col-ios-work',
+              ),
+            );
+        await database.into(database.pageCollections).insert(
+              PageCollectionsCompanion.insert(
+                pageId: 'p2',
+                collectionId: 'col-win-work',
+              ),
+            );
+        // p1 already in both Work collections should not cause duplicate key error.
+        await database.into(database.pageCollections).insert(
+              PageCollectionsCompanion.insert(
+                pageId: 'p1',
+                collectionId: 'col-win-work',
+              ),
+            );
+
+        final merged = await syncEngine.deduplicateCollectionsByName();
+        expect(merged, 1);
+
+        final activeCols = await (database.select(database.collections)
+              ..where((t) => t.deleted.equals(false)))
+            .get();
+        expect(
+          activeCols.map((c) => c.id).toSet(),
+          equals({'col-ios-work', 'col-win-personal'}),
+        );
+
+        final deletedDup = await (database.select(database.collections)
+              ..where((t) => t.id.equals('col-win-work')))
+            .getSingle();
+        expect(deletedDup.deleted, isTrue);
+
+        final winnerLinks = await (database.select(database.pageCollections)
+              ..where((t) => t.collectionId.equals('col-ios-work')))
+            .get();
+        expect(winnerLinks.map((l) => l.pageId).toSet(), equals({'p1', 'p2'}));
+
+        // Incoming stale link targeting the deleted duplicate redirects to winner.
+        final applier = SyncEntityApplier(database);
+        await applier.applyResolvedEntity(
+          'page_collections',
+          'p3:col-win-work',
+          const {'pageId': 'p3', 'collectionId': 'col-win-work'},
+          operation: 'create',
+        );
+        final redirectedLinks = await (database.select(database.pageCollections)
+              ..where((t) => t.collectionId.equals('col-ios-work')))
+            .get();
+        expect(
+          redirectedLinks.map((l) => l.pageId).toSet(),
+          equals({'p1', 'p2', 'p3'}),
+        );
+      },
+    );
   });
 }

@@ -418,4 +418,84 @@ void main() {
       expect(colRepo.collections.length, 2);
     },
   );
+
+  testWidgets(
+    'blocks duplicate note name inside the same collection while allowing it in another',
+    (tester) async {
+      final colRepo = _FakeCollectionRepository()
+        ..collections.addAll([
+          Collection(id: 'c-w', name: 'Work', createdAt: base, updatedAt: base),
+          Collection(
+            id: 'c-p',
+            name: 'Personal',
+            createdAt: base.add(const Duration(minutes: 1)),
+            updatedAt: base.add(const Duration(minutes: 1)),
+          ),
+        ]);
+      final existingNote = entity.Page(
+        id: 'n-existing',
+        title: 'Test',
+        createdAt: base,
+        updatedAt: base,
+      );
+      colRepo.pageIdsByCollection['c-w'] = {'n-existing'};
+      final pageRepo = _FakePageRepository();
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            collectionRepositoryProvider.overrideWithValue(colRepo),
+            pageRepositoryProvider.overrideWithValue(pageRepo),
+            allPagesProvider.overrideWith((ref) async => [existingNote]),
+            listPagesMapProvider.overrideWith((ref) async {
+              return {
+                'c-w': colRepo.pageIdsByCollection['c-w']!
+                    .map((_) => existingNote)
+                    .toList(),
+                'c-p': const <entity.Page>[],
+              };
+            }),
+          ],
+          child: MaterialApp(
+            home: Scaffold(
+              body: Consumer(
+                builder: (context, ref, _) => ElevatedButton(
+                  onPressed: () => showCreateListAndNoteDialog(context, ref),
+                  child: const Text('Open New Note'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      // Creating "test" in Work is rejected with an error.
+      await tester.tap(find.text('Open New Note'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.widgetWithText(ChoiceChip, 'Work'));
+      await tester.enterText(find.byType(TextField), 'test');
+      await tester.pump();
+      expect(
+        find.text('A note named "Test" already exists in "Work"'),
+        findsOneWidget,
+      );
+      await tester.tap(find.widgetWithText(FilledButton, 'Create'));
+      await tester.pumpAndSettle();
+      expect(find.text('New Note'), findsOneWidget);
+      expect(pageRepo.createdPages, isEmpty);
+
+      // Switching to Personal allows creating "test".
+      await tester.tap(find.widgetWithText(ChoiceChip, 'Personal'));
+      await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, 'Create'));
+      await tester.pumpAndSettle();
+
+      expect(pageRepo.createdPages.length, 1);
+      expect(
+        colRepo.pageIdsByCollection['c-p'],
+        equals({pageRepo.createdPages.single.id}),
+      );
+    },
+  );
 }

@@ -2,10 +2,13 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import '../../../../core/errors/failures.dart';
 import '../../../../core/router/routes.dart';
 import '../../../../core/utils/result.dart';
+import '../../../collections/presentation/providers/collection_providers.dart';
 import '../../../pages/domain/entities/page.dart' as entity;
 import '../../../pages/presentation/providers/page_providers.dart';
+import '../../../pages/presentation/widgets/list_dialogs.dart';
 import '../../../media/data/repositories/attachment_repository_impl.dart';
 import '../widgets/ketion_editor_host.dart';
 import '../widgets/editor_top_bar.dart';
@@ -124,6 +127,34 @@ class _EditorPageState extends ConsumerState<EditorPage> {
       }
 
       final page = (pageResult as Success<entity.Page>).value;
+      if (title != null &&
+          title.trim().isNotEmpty &&
+          title.trim().toLowerCase() != page.title.trim().toLowerCase()) {
+        final colResult = await ref
+            .read(collectionRepositoryProvider)
+            .getCollectionsForPage(widget.pageId);
+        if (colResult is Success) {
+          final assignedCollections = colResult.valueOrNull ?? const [];
+          if (assignedCollections.isNotEmpty) {
+            final notesMap = await ref.read(listPagesMapProvider.future);
+            for (final col in assignedCollections) {
+              final duplicate = findDuplicateNoteInCollection(
+                notesMap[col.id] ?? const [],
+                title,
+                excludePageId: widget.pageId,
+              );
+              if (duplicate != null) {
+                return Error<void>(
+                  ValidationFailure(
+                    'A note named "${duplicate.title}" already exists in "${col.name}"',
+                  ),
+                );
+              }
+            }
+          }
+        }
+      }
+
       final updatedPage = page.copyWith(
         title: title ?? page.title,
         icon: icon != null ? (icon.isEmpty ? null : icon) : page.icon,

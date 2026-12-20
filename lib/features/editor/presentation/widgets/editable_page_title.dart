@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../../../core/errors/failures.dart';
 import '../../../../core/theme/app_typography.dart';
 import '../../../../core/utils/result.dart';
 import '../../../pages/domain/entities/page.dart' as entity;
@@ -115,16 +116,22 @@ class _EditablePageTitleState extends State<EditablePageTitle>
         final result = await widget.onTitleChanged(titleToPersist);
         if (result is Error<void>) {
           if (mounted) {
+            final isValidation = result.failure is ValidationFailure;
             ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                content:
-                    Text('Could not save title. Your edit will be retried.'),
+              SnackBar(
+                content: Text(
+                  isValidation
+                      ? result.failure.message
+                      : 'Could not save title. Your edit will be retried.',
+                ),
               ),
             );
-            _debounce = Timer(
-              const Duration(seconds: 2),
-              () => unawaited(_flushTitle()),
-            );
+            if (!isValidation) {
+              _debounce = Timer(
+                const Duration(seconds: 2),
+                () => unawaited(_flushTitle()),
+              );
+            }
           }
           return;
         }

@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:ketion/features/pages/presentation/providers/page_providers.dart';
+import 'package:ketion/features/pages/presentation/widgets/list_dialogs.dart';
 import '../providers/collection_providers.dart';
 
 class CollectionPickerSheet extends ConsumerStatefulWidget {
@@ -379,6 +381,33 @@ class _CollectionPickerSheetState extends ConsumerState<CollectionPickerSheet> {
                               collection.id,
                             );
                           } else {
+                            if (ref.exists(pageProvider(widget.pageId!)) &&
+                                ref.exists(listPagesMapProvider)) {
+                              final currentPage = ref
+                                  .read(pageProvider(widget.pageId!))
+                                  .valueOrNull;
+                              final notesMap =
+                                  ref.read(listPagesMapProvider).valueOrNull;
+                              if (currentPage != null &&
+                                  notesMap != null &&
+                                  currentPage.title.trim().isNotEmpty) {
+                                final duplicate = findDuplicateNoteInCollection(
+                                  notesMap[collection.id] ?? const [],
+                                  currentPage.title,
+                                  excludePageId: widget.pageId!,
+                                );
+                                if (duplicate != null) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text(
+                                        'A note named "${duplicate.title}" already exists in "${collection.name}"',
+                                      ),
+                                    ),
+                                  );
+                                  return;
+                                }
+                              }
+                            }
                             await ref
                                 .read(assignCollectionToPageUseCaseProvider)(
                               widget.pageId!,

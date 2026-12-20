@@ -155,10 +155,32 @@ class SyncEntityApplier {
                 ))
               .go();
         } else {
+          var targetCollectionId = collectionId;
+          final targetCol = await (_db.select(_db.collections)
+                ..where((tbl) => tbl.id.equals(collectionId)))
+              .getSingleOrNull();
+          if (targetCol != null && targetCol.deleted) {
+            final normalized = targetCol.name.trim().toLowerCase();
+            if (normalized.isNotEmpty) {
+              final activeCols = await (_db.select(_db.collections)
+                    ..where((tbl) => tbl.deleted.equals(false)))
+                  .get();
+              final matching = activeCols
+                  .where((c) => c.name.trim().toLowerCase() == normalized)
+                  .toList()
+                ..sort((a, b) {
+                  final cmp = a.createdAt.toUtc().compareTo(b.createdAt.toUtc());
+                  return cmp != 0 ? cmp : a.id.compareTo(b.id);
+                });
+              if (matching.isNotEmpty) {
+                targetCollectionId = matching.first.id;
+              }
+            }
+          }
           await _db.into(_db.pageCollections).insert(
                 PageCollectionsCompanion.insert(
                   pageId: pageId,
-                  collectionId: collectionId,
+                  collectionId: targetCollectionId,
                 ),
                 mode: InsertMode.insertOrIgnore,
               );

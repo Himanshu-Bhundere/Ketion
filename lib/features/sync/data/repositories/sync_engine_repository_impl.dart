@@ -385,7 +385,10 @@ class SyncEngineRepositoryImpl implements SyncEngineRepository {
     return rows.length;
   }
 
-  Future<Result<void>> _runSyncCycle({required bool allowAuthRetry}) async {
+  Future<Result<void>> _runSyncCycle({
+    required bool allowAuthRetry,
+    bool allowDedupPush = true,
+  }) async {
     // 1. Authenticate (force refresh on retry after HTTP 401)
     _reportProgress(0.02, 'Authenticating with Google...');
     final tokenResult = await _authService.getAccessToken(
@@ -683,6 +686,15 @@ class SyncEngineRepositoryImpl implements SyncEngineRepository {
       currentCursor = newCursor;
     }
 
+    // 5. Merge duplicate active collections created concurrently across devices.
+    final mergedCollections = await deduplicateCollectionsByName();
+    if (mergedCollections > 0 && allowDedupPush && !_cancelled) {
+      return _runSyncCycle(
+        allowAuthRetry: allowAuthRetry,
+        allowDedupPush: false,
+      );
+    }
+
     // 6. Tombstone cleanup (retained safely)
     await _db.cleanupTombstones(retentionDays: 30);
 
@@ -693,6 +705,135 @@ class SyncEngineRepositoryImpl implements SyncEngineRepository {
     }
 
     return const Success(null);
+  }
+
+  /// Deterministically merges active collections that share the same trimmed,
+  /// case-insensitive name (e.g., created offline on iOS and Windows before
+  /// syncing).
+  ///
+  /// The canonical winner is chosen by earliest `createdAt` (UTC), then
+  /// lexicographically smallest `id`, so every device converges to the same
+  /// collection ID regardless of sync order. Returns the number of duplicate
+  /// collections merged and soft-deleted.
+  Future<int> deduplicateCollectionsByName() async {
+    final activeCollections = await (_db.select(_db.collections)
+          ..where((tbl) => tbl.deleted.equals(false)))
+        .get();
+    if (activeCollections.length < 2) return 0;
+
+    final grouped = <String, List<Collection>>{};
+    for (final col in activeCollections) {
+      final key = col.name.trim().toLowerCase();
+      if (key.isEmpty) continue;
+      grouped.putIfAbsent(key, () => []).add(col);
+    }
+
+    var mergedCount = 0;
+    final now = DateTime.now().toUtc();
+
+    for (final group in grouped.values) {
+      if (group.length < 2) continue;
+
+      group.sort((a, b) {
+        final cmp = a.createdAt.toUtc().compareTo(b.createdAt.toUtc());
+        if (cmp != 0) return cmp;
+        return a.id.compareTo(b.id);
+      });
+
+      final winner = group.first;
+      final duplicates = group.skip(1).toList();
+
+      await _db.transaction(() async {
+        final existingWinnerLinks = await (_db.select(_db.pageCollections)
+              ..where((tbl) => tbl.collectionId.equals(winner.id)))
+            .get();
+        final winnerPageIds = existingWinnerLinks.map((e) => e.pageId).toSet();
+
+        for (final dup in duplicates) {
+          final dupLinks = await (_db.select(_db.pageCollections)
+                ..where((tbl) => tbl.collectionId.equals(dup.id)))
+              .get();
+
+          for (final link in dupLinks) {
+            if (!winnerPageIds.contains(link.pageId)) {
+              await _db.into(_db.pageCollections).insert(
+                    PageCollectionsCompanion.insert(
+                      pageId: link.pageId,
+                      collectionId: winner.id,
+                    ),
+                    mode: InsertMode.insertOrIgnore,
+                  );
+              winnerPageIds.add(link.pageId);
+              await _queueRepository.enqueueOrCoalesce(
+                SyncQueueItem(
+                  id: const Uuid().v7(),
+                  entityTable: 'page_collections',
+                  entityId: '${link.pageId}:${winner.id}',
+                  operation: 'create',
+                  payload: jsonEncode({
+                    'pageId': link.pageId,
+                    'collectionId': winner.id,
+                  }),
+                  batchId: null,
+                  version: 1,
+                  updatedAt: now,
+                  createdAt: now,
+                ),
+              );
+            }
+
+            await (_db.delete(_db.pageCollections)
+                  ..where(
+                    (tbl) =>
+                        tbl.pageId.equals(link.pageId) &
+                        tbl.collectionId.equals(dup.id),
+                  ))
+                .go();
+            await _queueRepository.enqueueOrCoalesce(
+              SyncQueueItem(
+                id: const Uuid().v7(),
+                entityTable: 'page_collections',
+                entityId: '${link.pageId}:${dup.id}',
+                operation: 'delete',
+                payload: jsonEncode({
+                  'pageId': link.pageId,
+                  'collectionId': dup.id,
+                }),
+                batchId: null,
+                version: 1,
+                updatedAt: now,
+                createdAt: now,
+              ),
+            );
+          }
+
+          final tombstone = dup.toDomain().copyWith(
+                deleted: true,
+                version: dup.version + 1,
+                updatedAt: now,
+              );
+          await (_db.update(_db.collections)
+                ..where((tbl) => tbl.id.equals(dup.id)))
+              .write(tombstone.toCompanion());
+          await _queueRepository.enqueueOrCoalesce(
+            SyncQueueItem(
+              id: const Uuid().v7(),
+              entityTable: 'collections',
+              entityId: dup.id,
+              operation: 'delete',
+              payload: jsonEncode(tombstone.toJson()),
+              batchId: null,
+              version: tombstone.version,
+              updatedAt: tombstone.updatedAt,
+              createdAt: now,
+            ),
+          );
+          mergedCount++;
+        }
+      });
+    }
+
+    return mergedCount;
   }
 
   List<Map<String, dynamic>> _orderChangesForDependencies(

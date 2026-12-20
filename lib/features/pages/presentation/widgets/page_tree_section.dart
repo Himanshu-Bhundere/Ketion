@@ -23,9 +23,10 @@ class NoteListDragPayload {
 /// Notion-style expandable list container view used on both the mobile/tablet
 /// Homepage and inside the Windows desktop sidebar under the toggled Home item.
 ///
-/// Only **lists** (`Collection`) have expand/collapse toggles, rename/delete
-/// menus, and `+` buttons to add notes. **Notes** inside a list have no toggle
-/// or `+` button; tapping opens the note and dragging moves it to another list.
+/// Only **lists** (`Collection`) have expand/collapse toggles and `+` buttons
+/// to add notes. Both lists and notes expose rename/delete options via a
+/// three-dot menu; tapping a note opens it and dragging moves it to another
+/// list.
 class PageTreeSection extends ConsumerWidget {
   final bool compact;
   final bool showHeader;
@@ -136,6 +137,10 @@ class PageTreeSection extends ConsumerWidget {
                       openEditorNote(context, ref, page.id);
                     }
                   },
+                  onRenameNote: (page) =>
+                      showRenameNoteDialog(context, ref, page),
+                  onDeleteNote: (page) =>
+                      confirmAndDeleteNote(context, ref, page),
                   onDropNote: (payload) => moveNoteBetweenLists(
                     context,
                     ref,
@@ -253,6 +258,8 @@ class _ListGroupBlock extends StatelessWidget {
   final VoidCallback onRename;
   final VoidCallback onDelete;
   final ValueChanged<entity.Page> onOpenNote;
+  final ValueChanged<entity.Page> onRenameNote;
+  final ValueChanged<entity.Page> onDeleteNote;
   final ValueChanged<NoteListDragPayload> onDropNote;
 
   const _ListGroupBlock({
@@ -267,6 +274,8 @@ class _ListGroupBlock extends StatelessWidget {
     required this.onRename,
     required this.onDelete,
     required this.onOpenNote,
+    required this.onRenameNote,
+    required this.onDeleteNote,
     required this.onDropNote,
   });
 
@@ -467,6 +476,8 @@ class _ListGroupBlock extends StatelessWidget {
                     isSelected: selectedPageId == note.id,
                     useDesktopDrag: useDesktopDrag,
                     onTap: () => onOpenNote(note),
+                    onRename: () => onRenameNote(note),
+                    onDelete: () => onDeleteNote(note),
                   ),
             ],
           ],
@@ -483,6 +494,8 @@ class _DraggableNoteRow extends StatelessWidget {
   final bool isSelected;
   final bool useDesktopDrag;
   final VoidCallback onTap;
+  final VoidCallback onRename;
+  final VoidCallback onDelete;
 
   const _DraggableNoteRow({
     required this.page,
@@ -491,6 +504,8 @@ class _DraggableNoteRow extends StatelessWidget {
     required this.isSelected,
     required this.useDesktopDrag,
     required this.onTap,
+    required this.onRename,
+    required this.onDelete,
   });
 
   @override
@@ -550,7 +565,59 @@ class _DraggableNoteRow extends StatelessWidget {
                     ),
                   ),
                 ),
-                const SizedBox(width: 8),
+                PopupMenuButton<String>(
+                  tooltip: 'Note options',
+                  padding: EdgeInsets.zero,
+                  iconSize: compact ? 16 : 18,
+                  constraints: BoxConstraints(
+                    minWidth: compact ? 24 : 32,
+                    minHeight: compact ? 24 : 32,
+                  ),
+                  icon: Icon(
+                    Icons.more_horiz,
+                    size: compact ? 16 : 18,
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                  onSelected: (value) {
+                    if (value == 'rename') {
+                      onRename();
+                    } else if (value == 'delete') {
+                      onDelete();
+                    }
+                  },
+                  itemBuilder: (context) => [
+                    const PopupMenuItem(
+                      value: 'rename',
+                      child: Row(
+                        children: [
+                          Icon(Icons.edit_outlined, size: 18),
+                          SizedBox(width: 8),
+                          Text('Rename note'),
+                        ],
+                      ),
+                    ),
+                    PopupMenuItem(
+                      value: 'delete',
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.delete_outline,
+                            size: 18,
+                            color: theme.colorScheme.error,
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            'Delete note',
+                            style: TextStyle(
+                              color: theme.colorScheme.error,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(width: 2),
               ],
             ),
           ),

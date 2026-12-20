@@ -2,9 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:ketion/features/collections/domain/entities/collection.dart';
 import 'package:ketion/features/collections/presentation/providers/collection_providers.dart';
+import 'package:ketion/features/home/presentation/providers/desktop_tabs_provider.dart';
 import 'package:ketion/features/home/presentation/providers/home_providers.dart';
 import 'package:ketion/features/pages/domain/entities/page.dart' as entity;
 import 'package:ketion/features/pages/presentation/providers/page_providers.dart';
+import 'package:ketion/features/sync/presentation/widgets/sync_guard_dialog.dart';
 
 /// Finds an existing list matching [name] (trimmed, case-insensitive).
 ///
@@ -858,5 +860,261 @@ Future<void> moveNoteBetweenLists(
   final noteTitle = page.title.isEmpty ? 'Untitled' : page.title;
   messenger?.showSnackBar(
     SnackBar(content: Text('Moved "$noteTitle" to "$targetListName"')),
+  );
+}
+
+class _RenameNoteDialog extends StatefulWidget {
+  final String initialValue;
+  final String pageId;
+  final List<Collection> assignedCollections;
+  final Map<String, List<entity.Page>> notesByCollection;
+
+  const _RenameNoteDialog({
+    required this.initialValue,
+    required this.pageId,
+    required this.assignedCollections,
+    required this.notesByCollection,
+  });
+
+  @override
+  State<_RenameNoteDialog> createState() => _RenameNoteDialogState();
+}
+
+class _RenameNoteDialogState extends State<_RenameNoteDialog> {
+  late final TextEditingController _controller;
+  String? _errorText;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.initialValue);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  String? _findDuplicateError(String trimmed) {
+    for (final col in widget.assignedCollections) {
+      final duplicate = findDuplicateNoteInCollection(
+        widget.notesByCollection[col.id] ?? const <entity.Page>[],
+        trimmed,
+        excludePageId: widget.pageId,
+      );
+      if (duplicate != null) {
+        return 'A note named "${duplicate.title}" already exists in "${col.name}"';
+      }
+    }
+    return null;
+  }
+
+  void _submit() {
+    final trimmed = _controller.text.trim();
+    if (trimmed.isEmpty) {
+      setState(() => _errorText = 'Please enter a note name');
+      return;
+    }
+    final duplicateError = _findDuplicateError(trimmed);
+    if (duplicateError != null) {
+      setState(() => _errorText = duplicateError);
+      return;
+    }
+    Navigator.of(context).pop(trimmed);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Rename Note'),
+      content: TextField(
+        controller: _controller,
+        autofocus: true,
+        textInputAction: TextInputAction.done,
+        decoration: InputDecoration(
+          labelText: 'Note name',
+          errorText: _errorText,
+        ),
+        onChanged: (_) {
+          if (_errorText != null) {
+            setState(() => _errorText = null);
+          }
+        },
+        onSubmitted: (_) => _submit(),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: _submit,
+          child: const Text('Save'),
+        ),
+      ],
+    );
+  }
+}
+
+/// Prompts the user to rename [page], validating uniqueness within each list
+/// containing the note (case-insensitive, trimmed).
+Future<bool> showRenameNoteDialog(
+  BuildContext context,
+  WidgetRef ref,
+  entity.Page page,
+) async {
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  List<Collection> assignedCollections = const [];
+  try {
+    final colResult = await ref
+        .read(collectionRepositoryProvider)
+        .getCollectionsForPage(page.id);
+    assignedCollections = colResult.valueOrNull ?? const [];
+  } catch (_) {}
+
+  Map<String, List<entity.Page>> notesByCollection = const {};
+  if (assignedCollections.isNotEmpty) {
+    try {
+      notesByCollection = await ref.read(listPagesMapProvider.future);
+    } catch (_) {}
+  }
+
+  if (!context.mounted) return false;
+
+  final newName = await showDialog<String>(
+    context: context,
+    builder: (_) => _RenameNoteDialog(
+      initialValue: page.title,
+      pageId: page.id,
+      assignedCollections: assignedCollections,
+      notesByCollection: notesByCollection,
+    ),
+  );
+
+  if (newName == null || newName == page.title) return false;
+
+  // Re-check latest collection membership and note names before saving.
+  List<Collection> latestCollections = assignedCollections;
+  try {
+    final colResult = await ref
+        .read(collectionRepositoryProvider)
+        .getCollectionsForPage(page.id);
+    latestCollections = colResult.valueOrNull ?? assignedCollections;
+  } catch (_) {}
+
+  if (latestCollections.isNotEmpty) {
+    Map<String, List<entity.Page>> latestNotes = notesByCollection;
+    try {
+      latestNotes = await ref.read(listPagesMapProvider.future);
+    } catch (_) {}
+    for (final col in latestCollections) {
+      final duplicate = findDuplicateNoteInCollection(
+        latestNotes[col.id] ?? const <entity.Page>[],
+        newName,
+        excludePageId: page.id,
+      );
+      if (duplicate != null) {
+        messenger?.showSnackBar(
+          SnackBar(
+            content: Text(
+              'A note named "${duplicate.title}" already exists in "${col.name}"',
+            ),
+          ),
+        );
+        return false;
+      }
+    }
+  }
+
+  final pageResult = await ref.read(pageRepositoryProvider).getPage(page.id);
+  final latestPage = pageResult.fold(
+    (fetched) => fetched,
+    (_) => page,
+  );
+  final updated = latestPage.copyWith(title: newName);
+  final result = await ref.read(updatePageUseCaseProvider)(updated);
+  return result.fold(
+    (_) {
+      ref.invalidate(pageProvider(page.id));
+      ref.invalidate(allPagesProvider);
+      ref.invalidate(recentPagesProvider);
+      ref.invalidate(favoritePagesProvider);
+      ref.invalidate(listPagesMapProvider);
+      ref.invalidate(pageCollectionsFutureProvider(page.id));
+      return true;
+    },
+    (failure) {
+      messenger?.showSnackBar(
+        SnackBar(content: Text('Failed to rename note: ${failure.message}')),
+      );
+      return false;
+    },
+  );
+}
+
+/// Confirms and moves [page] to Trash, closing any open desktop editor tab and
+/// refreshing related providers.
+Future<bool> confirmAndDeleteNote(
+  BuildContext context,
+  WidgetRef ref,
+  entity.Page page,
+) async {
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  final displayTitle = page.title.isEmpty ? 'Untitled' : page.title;
+
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      title: const Text('Delete note?'),
+      content: Text('Move "$displayTitle" to Trash?'),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(dialogContext).pop(false),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          style: FilledButton.styleFrom(
+            backgroundColor: Theme.of(dialogContext).colorScheme.error,
+            foregroundColor: Theme.of(dialogContext).colorScheme.onError,
+          ),
+          onPressed: () => Navigator.of(dialogContext).pop(true),
+          child: const Text('Delete'),
+        ),
+      ],
+    ),
+  );
+
+  if (confirmed != true || !context.mounted) return false;
+
+  final canTrash = await SyncGuardDialog.ensureNotSyncing(
+    context,
+    ref,
+    actionDescription: 'move this note to Trash',
+  );
+  if (!canTrash) return false;
+
+  final result = await ref.read(deletePageUseCaseProvider)(page.id);
+  return result.fold(
+    (_) {
+      ref.read(desktopEditorTabsProvider.notifier).closeTab(page.id);
+      ref.invalidate(allPagesProvider);
+      ref.invalidate(recentPagesProvider);
+      ref.invalidate(favoritePagesProvider);
+      ref.invalidate(deletedPagesProvider);
+      ref.invalidate(listPagesMapProvider);
+      ref.invalidate(pageProvider(page.id));
+      ref.invalidate(pageCollectionsFutureProvider(page.id));
+      messenger?.showSnackBar(
+        SnackBar(content: Text('Moved "$displayTitle" to Trash')),
+      );
+      return true;
+    },
+    (failure) {
+      messenger?.showSnackBar(
+        SnackBar(content: Text('Failed to delete note: ${failure.message}')),
+      );
+      return false;
+    },
   );
 }

@@ -19,6 +19,11 @@ _$PageImpl _$$PageImplFromJson(Map<String, dynamic> json) => _$PageImpl(
           ? null
           : DateTime.parse(json['deletedAt'] as String),
       isTemplate: json['isTemplate'] as bool? ?? false,
+      publishedSlug: json['publishedSlug'] as String?,
+      publishedUrl: json['publishedUrl'] as String?,
+      publishedAt: json['publishedAt'] == null
+          ? null
+          : DateTime.parse(json['publishedAt'] as String),
       version: (json['version'] as num?)?.toInt() ?? 1,
       createdAt: DateTime.parse(json['createdAt'] as String),
       updatedAt: DateTime.parse(json['updatedAt'] as String),
@@ -36,6 +41,9 @@ Map<String, dynamic> _$$PageImplToJson(_$PageImpl instance) =>
       'deleted': instance.deleted,
       'deletedAt': instance.deletedAt?.toIso8601String(),
       'isTemplate': instance.isTemplate,
+      'publishedSlug': instance.publishedSlug,
+      'publishedUrl': instance.publishedUrl,
+      'publishedAt': instance.publishedAt?.toIso8601String(),
       'version': instance.version,
       'createdAt': instance.createdAt.toIso8601String(),
       'updatedAt': instance.updatedAt.toIso8601String(),

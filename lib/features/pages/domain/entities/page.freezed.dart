@@ -30,6 +30,9 @@ mixin _$Page {
   bool get deleted => throw _privateConstructorUsedError;
   DateTime? get deletedAt => throw _privateConstructorUsedError;
   bool get isTemplate => throw _privateConstructorUsedError;
+  String? get publishedSlug => throw _privateConstructorUsedError;
+  String? get publishedUrl => throw _privateConstructorUsedError;
+  DateTime? get publishedAt => throw _privateConstructorUsedError;
   int get version => throw _privateConstructorUsedError;
   DateTime get createdAt => throw _privateConstructorUsedError;
   DateTime get updatedAt => throw _privateConstructorUsedError;
@@ -59,6 +62,9 @@ abstract class $PageCopyWith<$Res> {
       bool deleted,
       DateTime? deletedAt,
       bool isTemplate,
+      String? publishedSlug,
+      String? publishedUrl,
+      DateTime? publishedAt,
       int version,
       DateTime createdAt,
       DateTime updatedAt});
@@ -89,6 +95,9 @@ class _$PageCopyWithImpl<$Res, $Val extends Page>
     Object? deleted = null,
     Object? deletedAt = freezed,
     Object? isTemplate = null,
+    Object? publishedSlug = freezed,
+    Object? publishedUrl = freezed,
+    Object? publishedAt = freezed,
     Object? version = null,
     Object? createdAt = null,
     Object? updatedAt = null,
@@ -134,6 +143,18 @@ class _$PageCopyWithImpl<$Res, $Val extends Page>
           ? _value.isTemplate
           : isTemplate // ignore: cast_nullable_to_non_nullable
               as bool,
+      publishedSlug: freezed == publishedSlug
+          ? _value.publishedSlug
+          : publishedSlug // ignore: cast_nullable_to_non_nullable
+              as String?,
+      publishedUrl: freezed == publishedUrl
+          ? _value.publishedUrl
+          : publishedUrl // ignore: cast_nullable_to_non_nullable
+              as String?,
+      publishedAt: freezed == publishedAt
+          ? _value.publishedAt
+          : publishedAt // ignore: cast_nullable_to_non_nullable
+              as DateTime?,
       version: null == version
           ? _value.version
           : version // ignore: cast_nullable_to_non_nullable
@@ -168,6 +189,9 @@ abstract class _$$PageImplCopyWith<$Res> implements $PageCopyWith<$Res> {
       bool deleted,
       DateTime? deletedAt,
       bool isTemplate,
+      String? publishedSlug,
+      String? publishedUrl,
+      DateTime? publishedAt,
       int version,
       DateTime createdAt,
       DateTime updatedAt});
@@ -195,6 +219,9 @@ class __$$PageImplCopyWithImpl<$Res>
     Object? deleted = null,
     Object? deletedAt = freezed,
     Object? isTemplate = null,
+    Object? publishedSlug = freezed,
+    Object? publishedUrl = freezed,
+    Object? publishedAt = freezed,
     Object? version = null,
     Object? createdAt = null,
     Object? updatedAt = null,
@@ -240,6 +267,18 @@ class __$$PageImplCopyWithImpl<$Res>
           ? _value.isTemplate
           : isTemplate // ignore: cast_nullable_to_non_nullable
               as bool,
+      publishedSlug: freezed == publishedSlug
+          ? _value.publishedSlug
+          : publishedSlug // ignore: cast_nullable_to_non_nullable
+              as String?,
+      publishedUrl: freezed == publishedUrl
+          ? _value.publishedUrl
+          : publishedUrl // ignore: cast_nullable_to_non_nullable
+              as String?,
+      publishedAt: freezed == publishedAt
+          ? _value.publishedAt
+          : publishedAt // ignore: cast_nullable_to_non_nullable
+              as DateTime?,
       version: null == version
           ? _value.version
           : version // ignore: cast_nullable_to_non_nullable
@@ -270,6 +309,9 @@ class _$PageImpl implements _Page {
       this.deleted = false,
       this.deletedAt,
       this.isTemplate = false,
+      this.publishedSlug,
+      this.publishedUrl,
+      this.publishedAt,
       this.version = 1,
       required this.createdAt,
       required this.updatedAt});
@@ -302,6 +344,12 @@ class _$PageImpl implements _Page {
   @JsonKey()
   final bool isTemplate;
   @override
+  final String? publishedSlug;
+  @override
+  final String? publishedUrl;
+  @override
+  final DateTime? publishedAt;
+  @override
   @JsonKey()
   final int version;
   @override
@@ -311,7 +359,7 @@ class _$PageImpl implements _Page {
 
   @override
   String toString() {
-    return 'Page(id: $id, parentPageId: $parentPageId, title: $title, icon: $icon, coverImage: $coverImage, isFavorite: $isFavorite, isArchived: $isArchived, deleted: $deleted, deletedAt: $deletedAt, isTemplate: $isTemplate, version: $version, createdAt: $createdAt, updatedAt: $updatedAt)';
+    return 'Page(id: $id, parentPageId: $parentPageId, title: $title, icon: $icon, coverImage: $coverImage, isFavorite: $isFavorite, isArchived: $isArchived, deleted: $deleted, deletedAt: $deletedAt, isTemplate: $isTemplate, publishedSlug: $publishedSlug, publishedUrl: $publishedUrl, publishedAt: $publishedAt, version: $version, createdAt: $createdAt, updatedAt: $updatedAt)';
   }
 
   @override
@@ -335,6 +383,12 @@ class _$PageImpl implements _Page {
                 other.deletedAt == deletedAt) &&
             (identical(other.isTemplate, isTemplate) ||
                 other.isTemplate == isTemplate) &&
+            (identical(other.publishedSlug, publishedSlug) ||
+                other.publishedSlug == publishedSlug) &&
+            (identical(other.publishedUrl, publishedUrl) ||
+                other.publishedUrl == publishedUrl) &&
+            (identical(other.publishedAt, publishedAt) ||
+                other.publishedAt == publishedAt) &&
             (identical(other.version, version) || other.version == version) &&
             (identical(other.createdAt, createdAt) ||
                 other.createdAt == createdAt) &&
@@ -356,6 +410,9 @@ class _$PageImpl implements _Page {
       deleted,
       deletedAt,
       isTemplate,
+      publishedSlug,
+      publishedUrl,
+      publishedAt,
       version,
       createdAt,
       updatedAt);
@@ -388,6 +445,9 @@ abstract class _Page implements Page {
       final bool deleted,
       final DateTime? deletedAt,
       final bool isTemplate,
+      final String? publishedSlug,
+      final String? publishedUrl,
+      final DateTime? publishedAt,
       final int version,
       required final DateTime createdAt,
       required final DateTime updatedAt}) = _$PageImpl;
@@ -414,6 +474,12 @@ abstract class _Page implements Page {
   DateTime? get deletedAt;
   @override
   bool get isTemplate;
+  @override
+  String? get publishedSlug;
+  @override
+  String? get publishedUrl;
+  @override
+  DateTime? get publishedAt;
   @override
   int get version;
   @override

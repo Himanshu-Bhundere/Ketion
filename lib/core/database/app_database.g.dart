@@ -86,6 +86,24 @@ class $PagesTable extends Pages with TableInfo<$PagesTable, Page> {
       defaultConstraints:
           GeneratedColumn.constraintIsAlways('CHECK ("is_template" IN (0, 1))'),
       defaultValue: const Constant(false));
+  static const VerificationMeta _publishedSlugMeta =
+      const VerificationMeta('publishedSlug');
+  @override
+  late final GeneratedColumn<String> publishedSlug = GeneratedColumn<String>(
+      'published_slug', aliasedName, true,
+      type: DriftSqlType.string, requiredDuringInsert: false);
+  static const VerificationMeta _publishedUrlMeta =
+      const VerificationMeta('publishedUrl');
+  @override
+  late final GeneratedColumn<String> publishedUrl = GeneratedColumn<String>(
+      'published_url', aliasedName, true,
+      type: DriftSqlType.string, requiredDuringInsert: false);
+  static const VerificationMeta _publishedAtMeta =
+      const VerificationMeta('publishedAt');
+  @override
+  late final GeneratedColumn<DateTime> publishedAt = GeneratedColumn<DateTime>(
+      'published_at', aliasedName, true,
+      type: DriftSqlType.dateTime, requiredDuringInsert: false);
   static const VerificationMeta _versionMeta =
       const VerificationMeta('version');
   @override
@@ -118,6 +136,9 @@ class $PagesTable extends Pages with TableInfo<$PagesTable, Page> {
         deleted,
         deletedAt,
         isTemplate,
+        publishedSlug,
+        publishedUrl,
+        publishedAt,
         version,
         createdAt,
         updatedAt
@@ -183,6 +204,24 @@ class $PagesTable extends Pages with TableInfo<$PagesTable, Page> {
           isTemplate.isAcceptableOrUnknown(
               data['is_template']!, _isTemplateMeta));
     }
+    if (data.containsKey('published_slug')) {
+      context.handle(
+          _publishedSlugMeta,
+          publishedSlug.isAcceptableOrUnknown(
+              data['published_slug']!, _publishedSlugMeta));
+    }
+    if (data.containsKey('published_url')) {
+      context.handle(
+          _publishedUrlMeta,
+          publishedUrl.isAcceptableOrUnknown(
+              data['published_url']!, _publishedUrlMeta));
+    }
+    if (data.containsKey('published_at')) {
+      context.handle(
+          _publishedAtMeta,
+          publishedAt.isAcceptableOrUnknown(
+              data['published_at']!, _publishedAtMeta));
+    }
     if (data.containsKey('version')) {
       context.handle(_versionMeta,
           version.isAcceptableOrUnknown(data['version']!, _versionMeta));
@@ -228,6 +267,12 @@ class $PagesTable extends Pages with TableInfo<$PagesTable, Page> {
           .read(DriftSqlType.dateTime, data['${effectivePrefix}deleted_at']),
       isTemplate: attachedDatabase.typeMapping
           .read(DriftSqlType.bool, data['${effectivePrefix}is_template'])!,
+      publishedSlug: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}published_slug']),
+      publishedUrl: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}published_url']),
+      publishedAt: attachedDatabase.typeMapping
+          .read(DriftSqlType.dateTime, data['${effectivePrefix}published_at']),
       version: attachedDatabase.typeMapping
           .read(DriftSqlType.int, data['${effectivePrefix}version'])!,
       createdAt: attachedDatabase.typeMapping
@@ -254,6 +299,9 @@ class Page extends DataClass implements Insertable<Page> {
   final bool deleted;
   final DateTime? deletedAt;
   final bool isTemplate;
+  final String? publishedSlug;
+  final String? publishedUrl;
+  final DateTime? publishedAt;
   final int version;
   final DateTime createdAt;
   final DateTime updatedAt;
@@ -268,6 +316,9 @@ class Page extends DataClass implements Insertable<Page> {
       required this.deleted,
       this.deletedAt,
       required this.isTemplate,
+      this.publishedSlug,
+      this.publishedUrl,
+      this.publishedAt,
       required this.version,
       required this.createdAt,
       required this.updatedAt});
@@ -292,6 +343,15 @@ class Page extends DataClass implements Insertable<Page> {
       map['deleted_at'] = Variable<DateTime>(deletedAt);
     }
     map['is_template'] = Variable<bool>(isTemplate);
+    if (!nullToAbsent || publishedSlug != null) {
+      map['published_slug'] = Variable<String>(publishedSlug);
+    }
+    if (!nullToAbsent || publishedUrl != null) {
+      map['published_url'] = Variable<String>(publishedUrl);
+    }
+    if (!nullToAbsent || publishedAt != null) {
+      map['published_at'] = Variable<DateTime>(publishedAt);
+    }
     map['version'] = Variable<int>(version);
     map['created_at'] = Variable<DateTime>(createdAt);
     map['updated_at'] = Variable<DateTime>(updatedAt);
@@ -316,6 +376,15 @@ class Page extends DataClass implements Insertable<Page> {
           ? const Value.absent()
           : Value(deletedAt),
       isTemplate: Value(isTemplate),
+      publishedSlug: publishedSlug == null && nullToAbsent
+          ? const Value.absent()
+          : Value(publishedSlug),
+      publishedUrl: publishedUrl == null && nullToAbsent
+          ? const Value.absent()
+          : Value(publishedUrl),
+      publishedAt: publishedAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(publishedAt),
       version: Value(version),
       createdAt: Value(createdAt),
       updatedAt: Value(updatedAt),
@@ -336,6 +405,9 @@ class Page extends DataClass implements Insertable<Page> {
       deleted: serializer.fromJson<bool>(json['deleted']),
       deletedAt: serializer.fromJson<DateTime?>(json['deletedAt']),
       isTemplate: serializer.fromJson<bool>(json['isTemplate']),
+      publishedSlug: serializer.fromJson<String?>(json['publishedSlug']),
+      publishedUrl: serializer.fromJson<String?>(json['publishedUrl']),
+      publishedAt: serializer.fromJson<DateTime?>(json['publishedAt']),
       version: serializer.fromJson<int>(json['version']),
       createdAt: serializer.fromJson<DateTime>(json['createdAt']),
       updatedAt: serializer.fromJson<DateTime>(json['updatedAt']),
@@ -355,6 +427,9 @@ class Page extends DataClass implements Insertable<Page> {
       'deleted': serializer.toJson<bool>(deleted),
       'deletedAt': serializer.toJson<DateTime?>(deletedAt),
       'isTemplate': serializer.toJson<bool>(isTemplate),
+      'publishedSlug': serializer.toJson<String?>(publishedSlug),
+      'publishedUrl': serializer.toJson<String?>(publishedUrl),
+      'publishedAt': serializer.toJson<DateTime?>(publishedAt),
       'version': serializer.toJson<int>(version),
       'createdAt': serializer.toJson<DateTime>(createdAt),
       'updatedAt': serializer.toJson<DateTime>(updatedAt),
@@ -372,6 +447,9 @@ class Page extends DataClass implements Insertable<Page> {
           bool? deleted,
           Value<DateTime?> deletedAt = const Value.absent(),
           bool? isTemplate,
+          Value<String?> publishedSlug = const Value.absent(),
+          Value<String?> publishedUrl = const Value.absent(),
+          Value<DateTime?> publishedAt = const Value.absent(),
           int? version,
           DateTime? createdAt,
           DateTime? updatedAt}) =>
@@ -387,6 +465,11 @@ class Page extends DataClass implements Insertable<Page> {
         deleted: deleted ?? this.deleted,
         deletedAt: deletedAt.present ? deletedAt.value : this.deletedAt,
         isTemplate: isTemplate ?? this.isTemplate,
+        publishedSlug:
+            publishedSlug.present ? publishedSlug.value : this.publishedSlug,
+        publishedUrl:
+            publishedUrl.present ? publishedUrl.value : this.publishedUrl,
+        publishedAt: publishedAt.present ? publishedAt.value : this.publishedAt,
         version: version ?? this.version,
         createdAt: createdAt ?? this.createdAt,
         updatedAt: updatedAt ?? this.updatedAt,
@@ -409,6 +492,14 @@ class Page extends DataClass implements Insertable<Page> {
       deletedAt: data.deletedAt.present ? data.deletedAt.value : this.deletedAt,
       isTemplate:
           data.isTemplate.present ? data.isTemplate.value : this.isTemplate,
+      publishedSlug: data.publishedSlug.present
+          ? data.publishedSlug.value
+          : this.publishedSlug,
+      publishedUrl: data.publishedUrl.present
+          ? data.publishedUrl.value
+          : this.publishedUrl,
+      publishedAt:
+          data.publishedAt.present ? data.publishedAt.value : this.publishedAt,
       version: data.version.present ? data.version.value : this.version,
       createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
       updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
@@ -428,6 +519,9 @@ class Page extends DataClass implements Insertable<Page> {
           ..write('deleted: $deleted, ')
           ..write('deletedAt: $deletedAt, ')
           ..write('isTemplate: $isTemplate, ')
+          ..write('publishedSlug: $publishedSlug, ')
+          ..write('publishedUrl: $publishedUrl, ')
+          ..write('publishedAt: $publishedAt, ')
           ..write('version: $version, ')
           ..write('createdAt: $createdAt, ')
           ..write('updatedAt: $updatedAt')
@@ -447,6 +541,9 @@ class Page extends DataClass implements Insertable<Page> {
       deleted,
       deletedAt,
       isTemplate,
+      publishedSlug,
+      publishedUrl,
+      publishedAt,
       version,
       createdAt,
       updatedAt);
@@ -464,6 +561,9 @@ class Page extends DataClass implements Insertable<Page> {
           other.deleted == this.deleted &&
           other.deletedAt == this.deletedAt &&
           other.isTemplate == this.isTemplate &&
+          other.publishedSlug == this.publishedSlug &&
+          other.publishedUrl == this.publishedUrl &&
+          other.publishedAt == this.publishedAt &&
           other.version == this.version &&
           other.createdAt == this.createdAt &&
           other.updatedAt == this.updatedAt);
@@ -480,6 +580,9 @@ class PagesCompanion extends UpdateCompanion<Page> {
   final Value<bool> deleted;
   final Value<DateTime?> deletedAt;
   final Value<bool> isTemplate;
+  final Value<String?> publishedSlug;
+  final Value<String?> publishedUrl;
+  final Value<DateTime?> publishedAt;
   final Value<int> version;
   final Value<DateTime> createdAt;
   final Value<DateTime> updatedAt;
@@ -495,6 +598,9 @@ class PagesCompanion extends UpdateCompanion<Page> {
     this.deleted = const Value.absent(),
     this.deletedAt = const Value.absent(),
     this.isTemplate = const Value.absent(),
+    this.publishedSlug = const Value.absent(),
+    this.publishedUrl = const Value.absent(),
+    this.publishedAt = const Value.absent(),
     this.version = const Value.absent(),
     this.createdAt = const Value.absent(),
     this.updatedAt = const Value.absent(),
@@ -511,6 +617,9 @@ class PagesCompanion extends UpdateCompanion<Page> {
     this.deleted = const Value.absent(),
     this.deletedAt = const Value.absent(),
     this.isTemplate = const Value.absent(),
+    this.publishedSlug = const Value.absent(),
+    this.publishedUrl = const Value.absent(),
+    this.publishedAt = const Value.absent(),
     this.version = const Value.absent(),
     required DateTime createdAt,
     required DateTime updatedAt,
@@ -529,6 +638,9 @@ class PagesCompanion extends UpdateCompanion<Page> {
     Expression<bool>? deleted,
     Expression<DateTime>? deletedAt,
     Expression<bool>? isTemplate,
+    Expression<String>? publishedSlug,
+    Expression<String>? publishedUrl,
+    Expression<DateTime>? publishedAt,
     Expression<int>? version,
     Expression<DateTime>? createdAt,
     Expression<DateTime>? updatedAt,
@@ -545,6 +657,9 @@ class PagesCompanion extends UpdateCompanion<Page> {
       if (deleted != null) 'deleted': deleted,
       if (deletedAt != null) 'deleted_at': deletedAt,
       if (isTemplate != null) 'is_template': isTemplate,
+      if (publishedSlug != null) 'published_slug': publishedSlug,
+      if (publishedUrl != null) 'published_url': publishedUrl,
+      if (publishedAt != null) 'published_at': publishedAt,
       if (version != null) 'version': version,
       if (createdAt != null) 'created_at': createdAt,
       if (updatedAt != null) 'updated_at': updatedAt,
@@ -563,6 +678,9 @@ class PagesCompanion extends UpdateCompanion<Page> {
       Value<bool>? deleted,
       Value<DateTime?>? deletedAt,
       Value<bool>? isTemplate,
+      Value<String?>? publishedSlug,
+      Value<String?>? publishedUrl,
+      Value<DateTime?>? publishedAt,
       Value<int>? version,
       Value<DateTime>? createdAt,
       Value<DateTime>? updatedAt,
@@ -578,6 +696,9 @@ class PagesCompanion extends UpdateCompanion<Page> {
       deleted: deleted ?? this.deleted,
       deletedAt: deletedAt ?? this.deletedAt,
       isTemplate: isTemplate ?? this.isTemplate,
+      publishedSlug: publishedSlug ?? this.publishedSlug,
+      publishedUrl: publishedUrl ?? this.publishedUrl,
+      publishedAt: publishedAt ?? this.publishedAt,
       version: version ?? this.version,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
@@ -618,6 +739,15 @@ class PagesCompanion extends UpdateCompanion<Page> {
     if (isTemplate.present) {
       map['is_template'] = Variable<bool>(isTemplate.value);
     }
+    if (publishedSlug.present) {
+      map['published_slug'] = Variable<String>(publishedSlug.value);
+    }
+    if (publishedUrl.present) {
+      map['published_url'] = Variable<String>(publishedUrl.value);
+    }
+    if (publishedAt.present) {
+      map['published_at'] = Variable<DateTime>(publishedAt.value);
+    }
     if (version.present) {
       map['version'] = Variable<int>(version.value);
     }
@@ -646,6 +776,9 @@ class PagesCompanion extends UpdateCompanion<Page> {
           ..write('deleted: $deleted, ')
           ..write('deletedAt: $deletedAt, ')
           ..write('isTemplate: $isTemplate, ')
+          ..write('publishedSlug: $publishedSlug, ')
+          ..write('publishedUrl: $publishedUrl, ')
+          ..write('publishedAt: $publishedAt, ')
           ..write('version: $version, ')
           ..write('createdAt: $createdAt, ')
           ..write('updatedAt: $updatedAt, ')
@@ -6510,6 +6643,9 @@ typedef $$PagesTableCreateCompanionBuilder = PagesCompanion Function({
   Value<bool> deleted,
   Value<DateTime?> deletedAt,
   Value<bool> isTemplate,
+  Value<String?> publishedSlug,
+  Value<String?> publishedUrl,
+  Value<DateTime?> publishedAt,
   Value<int> version,
   required DateTime createdAt,
   required DateTime updatedAt,
@@ -6526,6 +6662,9 @@ typedef $$PagesTableUpdateCompanionBuilder = PagesCompanion Function({
   Value<bool> deleted,
   Value<DateTime?> deletedAt,
   Value<bool> isTemplate,
+  Value<String?> publishedSlug,
+  Value<String?> publishedUrl,
+  Value<DateTime?> publishedAt,
   Value<int> version,
   Value<DateTime> createdAt,
   Value<DateTime> updatedAt,
@@ -6658,6 +6797,15 @@ class $$PagesTableFilterComposer extends Composer<_$AppDatabase, $PagesTable> {
 
   ColumnFilters<bool> get isTemplate => $composableBuilder(
       column: $table.isTemplate, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get publishedSlug => $composableBuilder(
+      column: $table.publishedSlug, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get publishedUrl => $composableBuilder(
+      column: $table.publishedUrl, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<DateTime> get publishedAt => $composableBuilder(
+      column: $table.publishedAt, builder: (column) => ColumnFilters(column));
 
   ColumnFilters<int> get version => $composableBuilder(
       column: $table.version, builder: (column) => ColumnFilters(column));
@@ -6830,6 +6978,17 @@ class $$PagesTableOrderingComposer
   ColumnOrderings<bool> get isTemplate => $composableBuilder(
       column: $table.isTemplate, builder: (column) => ColumnOrderings(column));
 
+  ColumnOrderings<String> get publishedSlug => $composableBuilder(
+      column: $table.publishedSlug,
+      builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get publishedUrl => $composableBuilder(
+      column: $table.publishedUrl,
+      builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<DateTime> get publishedAt => $composableBuilder(
+      column: $table.publishedAt, builder: (column) => ColumnOrderings(column));
+
   ColumnOrderings<int> get version => $composableBuilder(
       column: $table.version, builder: (column) => ColumnOrderings(column));
 
@@ -6895,6 +7054,15 @@ class $$PagesTableAnnotationComposer
 
   GeneratedColumn<bool> get isTemplate => $composableBuilder(
       column: $table.isTemplate, builder: (column) => column);
+
+  GeneratedColumn<String> get publishedSlug => $composableBuilder(
+      column: $table.publishedSlug, builder: (column) => column);
+
+  GeneratedColumn<String> get publishedUrl => $composableBuilder(
+      column: $table.publishedUrl, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get publishedAt => $composableBuilder(
+      column: $table.publishedAt, builder: (column) => column);
 
   GeneratedColumn<int> get version =>
       $composableBuilder(column: $table.version, builder: (column) => column);
@@ -7070,6 +7238,9 @@ class $$PagesTableTableManager extends RootTableManager<
             Value<bool> deleted = const Value.absent(),
             Value<DateTime?> deletedAt = const Value.absent(),
             Value<bool> isTemplate = const Value.absent(),
+            Value<String?> publishedSlug = const Value.absent(),
+            Value<String?> publishedUrl = const Value.absent(),
+            Value<DateTime?> publishedAt = const Value.absent(),
             Value<int> version = const Value.absent(),
             Value<DateTime> createdAt = const Value.absent(),
             Value<DateTime> updatedAt = const Value.absent(),
@@ -7086,6 +7257,9 @@ class $$PagesTableTableManager extends RootTableManager<
             deleted: deleted,
             deletedAt: deletedAt,
             isTemplate: isTemplate,
+            publishedSlug: publishedSlug,
+            publishedUrl: publishedUrl,
+            publishedAt: publishedAt,
             version: version,
             createdAt: createdAt,
             updatedAt: updatedAt,
@@ -7102,6 +7276,9 @@ class $$PagesTableTableManager extends RootTableManager<
             Value<bool> deleted = const Value.absent(),
             Value<DateTime?> deletedAt = const Value.absent(),
             Value<bool> isTemplate = const Value.absent(),
+            Value<String?> publishedSlug = const Value.absent(),
+            Value<String?> publishedUrl = const Value.absent(),
+            Value<DateTime?> publishedAt = const Value.absent(),
             Value<int> version = const Value.absent(),
             required DateTime createdAt,
             required DateTime updatedAt,
@@ -7118,6 +7295,9 @@ class $$PagesTableTableManager extends RootTableManager<
             deleted: deleted,
             deletedAt: deletedAt,
             isTemplate: isTemplate,
+            publishedSlug: publishedSlug,
+            publishedUrl: publishedUrl,
+            publishedAt: publishedAt,
             version: version,
             createdAt: createdAt,
             updatedAt: updatedAt,

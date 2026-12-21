@@ -42,7 +42,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase.forTesting(super.connection);
 
   @override
-  int get schemaVersion => 27;
+  int get schemaVersion => 28;
 
   @override
   MigrationStrategy get migration {
@@ -648,6 +648,11 @@ class AppDatabase extends _$AppDatabase {
               'ALTER TABLE app_settings_table DROP COLUMN reduced_motion',
             );
           }
+        }
+        if (from < 28) {
+          await m.addColumn(pages, pages.publishedSlug);
+          await m.addColumn(pages, pages.publishedUrl);
+          await m.addColumn(pages, pages.publishedAt);
         }
       },
       beforeOpen: (details) async {

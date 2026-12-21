@@ -13,6 +13,9 @@ class Pages extends Table {
   BoolColumn get deleted => boolean().withDefault(const Constant(false))();
   DateTimeColumn get deletedAt => dateTime().nullable()();
   BoolColumn get isTemplate => boolean().withDefault(const Constant(false))();
+  TextColumn get publishedSlug => text().nullable()();
+  TextColumn get publishedUrl => text().nullable()();
+  DateTimeColumn get publishedAt => dateTime().nullable()();
   IntColumn get version => integer().withDefault(const Constant(1))();
   DateTimeColumn get createdAt => dateTime()();
   DateTimeColumn get updatedAt => dateTime()();

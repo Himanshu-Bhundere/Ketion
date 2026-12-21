@@ -6,6 +6,7 @@ import '../widgets/sync_settings_section.dart';
 import 'package:go_router/go_router.dart';
 import '../../../assistive_ball/presentation/providers/assistive_ball_provider.dart';
 import '../../../media/presentation/widgets/media_progress_dialog.dart';
+import '../../../publish/presentation/widgets/publish_settings_section.dart';
 
 class SettingsPage extends ConsumerStatefulWidget {
   final bool scrollToSync;
@@ -324,6 +325,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                     key: _syncSectionKey,
                     settings: settings,
                   ),
+                  const Divider(),
+                  const PublishSettingsSection(),
                 ],
               );
             },

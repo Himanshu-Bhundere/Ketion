@@ -10,6 +10,8 @@ import '../../../pages/domain/entities/page.dart' as entity;
 import '../../../pages/presentation/providers/page_providers.dart';
 import '../../../pages/presentation/widgets/list_dialogs.dart';
 import '../../../media/data/repositories/attachment_repository_impl.dart';
+import '../../../publish/presentation/providers/publish_providers.dart';
+import '../providers/editor_state_provider.dart';
 import '../widgets/ketion_editor_host.dart';
 import '../widgets/editor_top_bar.dart';
 import '../../domain/models/editor_open_target.dart';
@@ -44,6 +46,7 @@ class EditorPage extends ConsumerStatefulWidget {
 class _EditorPageState extends ConsumerState<EditorPage> {
   final GlobalKey<KetionEditorHostState> _editorHostKey = GlobalKey();
   static final Map<String, Future<Result<void>>> _pageUpdateChains = {};
+  StreamSubscription<dynamic>? _publishMutationSub;
   bool _isExiting = false;
 
   void _syncActiveEditorState() {
@@ -91,6 +94,7 @@ class _EditorPageState extends ConsumerState<EditorPage> {
 
   @override
   void dispose() {
+    _publishMutationSub?.cancel();
     widget.onRegisterCloseGuard?.call(null);
     super.dispose();
   }
@@ -172,6 +176,7 @@ class _EditorPageState extends ConsumerState<EditorPage> {
         ref.invalidate(allPagesProvider);
         ref.invalidate(recentPagesProvider);
         ref.invalidate(favoritePagesProvider);
+        ref.read(publishControllerProvider).scheduleAutoUpdate(widget.pageId);
       }
       return updateResult;
     });
@@ -224,6 +229,7 @@ class _EditorPageState extends ConsumerState<EditorPage> {
       }
 
       await _editorHostKey.currentState?.flush();
+      ref.read(publishControllerProvider).flushAutoUpdate(widget.pageId);
 
       // Reconcile media blocks deleted via Backspace/Delete key when exiting the note.
       try {
@@ -279,6 +285,19 @@ class _EditorPageState extends ConsumerState<EditorPage> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen(editorCoordinatorProvider(widget.pageId), (previous, next) {
+      if (identical(previous, next)) return;
+      _publishMutationSub?.cancel();
+      if (next != null) {
+        _publishMutationSub = next.onMutationSuccess.listen((_) {
+          if (mounted) {
+            ref
+                .read(publishControllerProvider)
+                .scheduleAutoUpdate(widget.pageId);
+          }
+        });
+      }
+    });
     final isKeyboardVisible = MediaQuery.viewInsetsOf(context).bottom > 0;
     final scaffold = Scaffold(
       appBar: EditorTopBar(
@@ -300,9 +319,17 @@ class _EditorPageState extends ConsumerState<EditorPage> {
           coverImage: cover,
           clearCover: cover == null || cover.isEmpty,
         ),
-        onCoverPositionChanged: (offset) => ref
-            .read(pageRepositoryProvider)
-            .updateCoverPosition(widget.pageId, offset),
+        onCoverPositionChanged: (offset) async {
+          final res = await ref
+              .read(pageRepositoryProvider)
+              .updateCoverPosition(widget.pageId, offset);
+          if (res is Success<void>) {
+            ref
+                .read(publishControllerProvider)
+                .scheduleAutoUpdate(widget.pageId);
+          }
+          return res;
+        },
       ),
     );
 

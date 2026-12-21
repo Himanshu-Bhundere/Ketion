@@ -11,6 +11,8 @@ import 'package:ketion/features/reminders/presentation/widgets/alarm_picker_shee
 import 'package:ketion/features/pages/presentation/providers/page_providers.dart';
 import 'package:ketion/features/blocks/presentation/providers/block_providers.dart';
 import 'package:ketion/features/import_export/presentation/providers/import_export_providers.dart';
+import 'package:ketion/features/publish/presentation/providers/publish_providers.dart';
+import 'package:ketion/features/publish/presentation/widgets/publish_popover_button.dart';
 import 'package:ketion/features/sync/presentation/widgets/sync_guard_dialog.dart';
 
 class EditorTopBar extends ConsumerWidget implements PreferredSizeWidget {
@@ -92,6 +94,14 @@ class EditorTopBar extends ConsumerWidget implements PreferredSizeWidget {
               },
             );
           },
+        ),
+        pageAsync.when(
+          data: (page) {
+            if (page == null) return const SizedBox.shrink();
+            return PublishPopoverButton(page: page);
+          },
+          loading: () => const SizedBox.shrink(),
+          error: (_, __) => const SizedBox.shrink(),
         ),
         pageAsync.when(
           data: (page) {
@@ -252,6 +262,14 @@ class EditorTopBar extends ConsumerWidget implements PreferredSizeWidget {
                         actionDescription: 'move this note to Trash',
                       );
                       if (!canTrash || !context.mounted) return;
+                      if (page.publishedSlug != null &&
+                          page.publishedSlug!.isNotEmpty) {
+                        try {
+                          await ref
+                              .read(publishControllerProvider)
+                              .unpublish(pageId);
+                        } catch (_) {}
+                      }
                       final deleteUseCase = ref.read(deletePageUseCaseProvider);
                       await deleteUseCase(pageId);
                       ref.invalidate(allPagesProvider);

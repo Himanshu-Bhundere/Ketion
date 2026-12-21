@@ -43,6 +43,13 @@ Ketion is a modern, offline-first, cross-platform note-taking and knowledge base
 ### 7. Multi-Format Import & Export
 * Export entire notes or workspaces to **PDF** (embedding page cover image, icon, and customizable layout via `printing`), **Markdown**, and **HTML**.
 
+### 8. Self-Hosted Online Web Publishing (Notion-Style)
+* **Editor Publish Popover:** One-tap **Publish** button in the note editor top bar that creates an unguessable 256-bit random URL (`/p/<slug>`) and opens an anchored popover with **Copy**, **Open**, **Update**, and **Unpublish** actions (responsive icon indicator on narrow screens, plus automatic unpublish when moving a note to Trash).
+* **Auto-Update:** Automatically republishes edits to live notes after a short debounce (and flushes on editor exit), deduplicating unchanged media via SHA-256 checksums.
+* **Viewer-Only Server (`publish_server/`):** Zero-dependency Node.js 22 (`node:sqlite`) server deployed behind Caddy (auto-HTTPS) on Oracle Cloud Always Free VM + attached Block Volume. Serves **only** published pages with Ketion-matched light/dark theming, accent colors, font scaling, cover offset framing, interactive toggles, checklists, callouts, tables, code copy, KaTeX math, lightbox images, HTTP `206` Range media streaming, Open Graph previews, strict `404` for everything else, and `noindex, nofollow`.
+* **Google Drive Large-File Fallback:** Automatically routes files larger than `1 GB` (or when Oracle storage reaches `85%`, both configurable in Settings) through the user's Google Drive, proxying Range streams server-side with automatic Drive `/preview` fallback and permission cleanup on unpublish.
+* **Build-Time & Settings Config:** Reads optional `PUBLISH_SERVER_URL` and `PUBLISH_API_KEY` from `--dart-define` / GitHub Actions Secrets with secure on-device overrides and live storage quota inspection under **Settings → Web Publishing**.
+
 ---
 
 ## Tech Stack & Architecture
@@ -65,6 +72,7 @@ lib/
     ├── incoming_share/    # Unified share receiver coordinator and providers
     ├── media/             # Image/audio/video pickers and local cache storage
     ├── pages/             # Page metadata, favorites, archiving, and trash
+    ├── publish/           # Self-hosted web publishing client, Drive fallback, and editor popover
     ├── reminders/         # Notification scheduler and alarm ringing service
     ├── search/            # Full-Text Search (FTS5) queries
     ├── settings/          # Themes, accent colors, database backup/restore

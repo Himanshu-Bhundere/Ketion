@@ -92,7 +92,15 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: flutter build apk --release
+          PUBLISH_SERVER_URL: ${{ secrets.PUBLISH_SERVER_URL }}
+          PUBLISH_API_KEY: ${{ secrets.PUBLISH_API_KEY }}
+        run: |
+          if [ -z "$PUBLISH_API_KEY" ]; then
+            echo "::warning::PUBLISH_API_KEY secret is not set. Web publishing will require entering the key manually in Settings."
+          fi
+          flutter build apk --release \
+            --dart-define="PUBLISH_SERVER_URL=$PUBLISH_SERVER_URL" \
+            --dart-define="PUBLISH_API_KEY=$PUBLISH_API_KEY"
 
       - name: Clean Up Android Keystore
         if: always()
@@ -159,14 +167,21 @@ jobs:
         env:
           GOOGLE_DESKTOP_CLIENT_ID: ${{ secrets.GOOGLE_DESKTOP_CLIENT_ID }}
           GOOGLE_DESKTOP_CLIENT_SECRET: ${{ secrets.GOOGLE_DESKTOP_CLIENT_SECRET }}
+          PUBLISH_SERVER_URL: ${{ secrets.PUBLISH_SERVER_URL }}
+          PUBLISH_API_KEY: ${{ secrets.PUBLISH_API_KEY }}
         shell: bash
         run: |
           if [ -z "$GOOGLE_DESKTOP_CLIENT_ID" ] || [ -z "$GOOGLE_DESKTOP_CLIENT_SECRET" ]; then
             echo "::warning::GOOGLE_DESKTOP_CLIENT_ID / GOOGLE_DESKTOP_CLIENT_SECRET secrets are not set. Windows Google Drive Sign-In will require them."
           fi
+          if [ -z "$PUBLISH_API_KEY" ]; then
+            echo "::warning::PUBLISH_API_KEY secret is not set. Web publishing will require entering the key manually in Settings."
+          fi
           flutter build windows --release \
             --dart-define="GOOGLE_DESKTOP_CLIENT_ID=$GOOGLE_DESKTOP_CLIENT_ID" \
-            --dart-define="GOOGLE_DESKTOP_CLIENT_SECRET=$GOOGLE_DESKTOP_CLIENT_SECRET"
+            --dart-define="GOOGLE_DESKTOP_CLIENT_SECRET=$GOOGLE_DESKTOP_CLIENT_SECRET" \
+            --dart-define="PUBLISH_SERVER_URL=$PUBLISH_SERVER_URL" \
+            --dart-define="PUBLISH_API_KEY=$PUBLISH_API_KEY"
 
       - name: Build Windows Setup Installer (Inno Setup)
         shell: pwsh
@@ -241,9 +256,16 @@ jobs:
       - name: Build iOS App
         env:
           GOOGLE_IOS_CLIENT_ID: ${{ secrets.GOOGLE_IOS_CLIENT_ID }}
+          PUBLISH_SERVER_URL: ${{ secrets.PUBLISH_SERVER_URL }}
+          PUBLISH_API_KEY: ${{ secrets.PUBLISH_API_KEY }}
         run: |
+          if [ -z "$PUBLISH_API_KEY" ]; then
+            echo "::warning::PUBLISH_API_KEY secret is not set. Web publishing will require entering the key manually in Settings."
+          fi
           flutter build ios --release --no-codesign \
-            --dart-define="GOOGLE_IOS_CLIENT_ID=$GOOGLE_IOS_CLIENT_ID"
+            --dart-define="GOOGLE_IOS_CLIENT_ID=$GOOGLE_IOS_CLIENT_ID" \
+            --dart-define="PUBLISH_SERVER_URL=$PUBLISH_SERVER_URL" \
+            --dart-define="PUBLISH_API_KEY=$PUBLISH_API_KEY"
 
       - name: Package and Ad-Hoc Sign IPA
         run: |

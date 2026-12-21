@@ -21,6 +21,15 @@ class EnvConfig {
     'GOOGLE_SERVER_CLIENT_ID',
   );
 
+  /// Optional self-hosted Ketion publish server credentials supplied at build
+  /// time via `--dart-define` (e.g. GitHub Actions Secrets).
+  static const String publishServerUrl = String.fromEnvironment(
+    'PUBLISH_SERVER_URL',
+  );
+  static const String publishApiKey = String.fromEnvironment(
+    'PUBLISH_API_KEY',
+  );
+
   const EnvConfig._({
     required this.environment,
     required this.isProduction,

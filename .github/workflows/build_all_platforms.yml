@@ -200,6 +200,13 @@ jobs:
             exit $LASTEXITCODE
           }
 
+      - name: Upload Windows Setup Installer Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ketion-windows-setup
+          path: dist/windows/Ketion-Setup-*.exe
+          if-no-files-found: error
+
       - name: Upload Windows Artifact
         uses: actions/upload-artifact@v4
         with:

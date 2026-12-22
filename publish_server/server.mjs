@@ -4,6 +4,7 @@ import {
   createWriteStream,
   existsSync,
   mkdirSync,
+  readdirSync,
   renameSync,
   statSync,
   unlinkSync,
@@ -33,6 +34,14 @@ const PUBLIC_BASE_URL = (
 const PUBLISH_API_KEY = process.env.PUBLISH_API_KEY ?? '';
 const GOOGLE_DRIVE_API_KEY = process.env.GOOGLE_DRIVE_API_KEY ?? '';
 const MAX_JSON_BYTES = 16 * 1024 * 1024; // 16 MB max snapshot JSON
+const ORPHAN_GRACE_MS = Number.parseInt(
+  process.env.ORPHAN_GRACE_MS ?? String(60 * 60 * 1000),
+  10,
+); // 1 hour grace window for in-flight uploads
+const SWEEP_INTERVAL_MS = Number.parseInt(
+  process.env.SWEEP_INTERVAL_MS ?? String(60 * 60 * 1000),
+  10,
+);
 
 const SLUG_RE = /^[A-Za-z0-9_-]{32,128}$/;
 const MEDIA_ID_RE = /^[A-Za-z0-9_-]{16,128}$/;
@@ -44,6 +53,7 @@ mkdirSync(TMP_DIR, { recursive: true });
 
 const db = new DatabaseSync(DB_PATH);
 db.exec(`
+  PRAGMA auto_vacuum = INCREMENTAL;
   PRAGMA journal_mode = WAL;
   PRAGMA foreign_keys = ON;
   PRAGMA busy_timeout = 5000;
@@ -218,10 +228,13 @@ function getQuotaSnapshot() {
   };
 }
 
-function cleanupOrphanMedia() {
+function cleanupOrphanMedia({ maxAgeMs = ORPHAN_GRACE_MS, immediateIds = [] } = {}) {
+  const cutoff = Date.now() - Math.max(0, maxAgeMs);
+  const immediateSet = new Set(immediateIds.filter((id) => MEDIA_ID_RE.test(id)));
+
   const orphans = db
     .prepare(
-      `SELECT m.id, m.storage_type, m.local_path, m.drive_file_id
+      `SELECT m.id, m.storage_type, m.local_path, m.drive_file_id, m.created_at
        FROM media_files m
        LEFT JOIN page_media pm ON pm.media_id = m.id
        WHERE pm.media_id IS NULL`,
@@ -230,8 +243,15 @@ function cleanupOrphanMedia() {
 
   const removedDriveFileIds = [];
   const deleteStmt = db.prepare('DELETE FROM media_files WHERE id = ?');
+  let deletedCount = 0;
 
   for (const row of orphans) {
+    // Only delete unreferenced media immediately if it was just detached from
+    // an updated/unpublished page; otherwise respect the grace window so
+    // concurrent in-flight uploads from another note/device are never deleted.
+    if (!immediateSet.has(row.id) && Number(row.created_at ?? 0) > cutoff) {
+      continue;
+    }
     if (row.storage_type === 'local' && row.local_path) {
       const targetPath = join(MEDIA_DIR, basename(row.local_path));
       try {
@@ -243,9 +263,74 @@ function cleanupOrphanMedia() {
       removedDriveFileIds.push(row.drive_file_id);
     }
     deleteStmt.run(row.id);
+    deletedCount += 1;
+  }
+
+  if (deletedCount > 0) {
+    try {
+      db.exec('PRAGMA incremental_vacuum(64);');
+    } catch {}
   }
 
   return removedDriveFileIds;
+}
+
+function cleanupStaleTempFiles(maxAgeMs = ORPHAN_GRACE_MS) {
+  const cutoff = Date.now() - Math.max(0, maxAgeMs);
+  let removed = 0;
+  try {
+    for (const entry of readdirSync(TMP_DIR)) {
+      const fullPath = join(TMP_DIR, entry);
+      try {
+        const stat = statSync(fullPath);
+        if (stat.isFile() && stat.mtimeMs <= cutoff) {
+          unlinkSync(fullPath);
+          removed += 1;
+        }
+      } catch {}
+    }
+  } catch (err) {
+    console.error('Failed to sweep stale temp files:', err);
+  }
+  return removed;
+}
+
+function cleanupUntrackedMediaFiles(maxAgeMs = ORPHAN_GRACE_MS) {
+  const cutoff = Date.now() - Math.max(0, maxAgeMs);
+  const tracked = new Set(
+    db
+      .prepare(
+        `SELECT local_path FROM media_files
+         WHERE storage_type = 'local' AND local_path IS NOT NULL`,
+      )
+      .all()
+      .map((r) => basename(r.local_path)),
+  );
+  let removed = 0;
+  try {
+    for (const entry of readdirSync(MEDIA_DIR)) {
+      if (tracked.has(entry)) continue;
+      const fullPath = join(MEDIA_DIR, entry);
+      try {
+        const stat = statSync(fullPath);
+        if (stat.isFile() && stat.mtimeMs <= cutoff) {
+          unlinkSync(fullPath);
+          removed += 1;
+        }
+      } catch {}
+    }
+  } catch (err) {
+    console.error('Failed to sweep untracked media files:', err);
+  }
+  return removed;
+}
+
+function runMaintenanceSweep(options = {}) {
+  const maxAgeMs = options.maxAgeMs ?? ORPHAN_GRACE_MS;
+  const removedDriveFileIds = cleanupOrphanMedia({ maxAgeMs });
+  const removedTempFiles = cleanupStaleTempFiles(maxAgeMs);
+  const removedUntrackedFiles = cleanupUntrackedMediaFiles(maxAgeMs);
+  return { removedDriveFileIds, removedTempFiles, removedUntrackedFiles };
 }
 
 function parseSingleRange(rangeHeader, totalSize) {
@@ -597,11 +682,15 @@ async function handleRequest(req, res) {
     const hash = createHash('sha256');
     let bytesWritten = 0;
 
+    let writeStream;
     try {
-      const writeStream = createWriteStream(tmpPath);
+      writeStream = createWriteStream(tmpPath);
       await new Promise((resolveStream, rejectStream) => {
         writeStream.on('error', rejectStream);
         req.on('error', rejectStream);
+        req.on('aborted', () =>
+          rejectStream(new Error('Upload aborted by client')),
+        );
         req.on('data', (chunk) => {
           bytesWritten += chunk.length;
           if (quota.usedBytes + bytesWritten > MEDIA_LIMIT_BYTES) {
@@ -629,6 +718,9 @@ async function handleRequest(req, res) {
         sha256: computedSha,
       });
     } catch (err) {
+      try {
+        writeStream?.destroy();
+      } catch {}
       try {
         if (existsSync(tmpPath)) unlinkSync(tmpPath);
       } catch {}
@@ -729,8 +821,14 @@ async function handleRequest(req, res) {
     const checkMediaStmt = db.prepare('SELECT id FROM media_files WHERE id = ?');
     const validMediaIds = referencedIds.filter((id) => Boolean(checkMediaStmt.get(id)));
 
+    let previousMediaIds = [];
     db.exec('BEGIN IMMEDIATE');
     try {
+      previousMediaIds = db
+        .prepare('SELECT media_id FROM page_media WHERE slug = ?')
+        .all(slug)
+        .map((r) => r.media_id);
+
       if (existing) {
         db.prepare(
           `UPDATE published_pages
@@ -781,7 +879,9 @@ async function handleRequest(req, res) {
       throw err;
     }
 
-    const removedDriveFileIds = cleanupOrphanMedia();
+    const removedDriveFileIds = cleanupOrphanMedia({
+      immediateIds: previousMediaIds,
+    });
     const baseUrl = getBaseUrl(req);
     return sendJson(res, existing ? 200 : 201, {
       slug,
@@ -805,8 +905,14 @@ async function handleRequest(req, res) {
     if (!existing) {
       return sendError(res, 404, 'Published page not found');
     }
+    const previousMediaIds = db
+      .prepare('SELECT media_id FROM page_media WHERE slug = ?')
+      .all(slug)
+      .map((r) => r.media_id);
     db.prepare('DELETE FROM published_pages WHERE slug = ?').run(slug);
-    const removedDriveFileIds = cleanupOrphanMedia();
+    const removedDriveFileIds = cleanupOrphanMedia({
+      immediateIds: previousMediaIds,
+    });
     return sendJson(res, 200, { ok: true, removedDriveFileIds });
   }
 
@@ -891,10 +997,21 @@ const server = createServer((req, res) => {
 server.requestTimeout = 0;
 server.headersTimeout = 60_000;
 
+runMaintenanceSweep();
+if (SWEEP_INTERVAL_MS > 0) {
+  setInterval(() => {
+    try {
+      runMaintenanceSweep();
+    } catch (err) {
+      console.error('Maintenance sweep failed:', err);
+    }
+  }, SWEEP_INTERVAL_MS).unref();
+}
+
 server.listen(PORT, HOST, () => {
   console.log(
     `Ketion Publish Server listening on http://${HOST}:${PORT} (data: ${DATA_DIR}, limit: ${(MEDIA_LIMIT_BYTES / 1024 ** 3).toFixed(1)} GB)`,
   );
 });
 
-export { server, db };
+export { server, db, runMaintenanceSweep, cleanupOrphanMedia };

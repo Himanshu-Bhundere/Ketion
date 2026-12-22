@@ -6,6 +6,7 @@ import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../../blocks/presentation/providers/block_providers.dart';
 import '../../../media/data/repositories/attachment_repository_impl.dart';
 import '../../../media/presentation/providers/attachment_provider.dart';
+import '../../../pages/domain/entities/page.dart' as entity;
 import '../../../pages/presentation/providers/page_providers.dart';
 import '../../../settings/presentation/providers/settings_providers.dart';
 import '../../data/services/publish_api_client.dart';
@@ -57,8 +58,10 @@ final publishControllerProvider = Provider<PublishController>((ref) {
 class PublishController {
   final Ref _ref;
   final Map<String, Timer> _debounceTimers = {};
+  final Map<String, Future<void>> _inFlightOperations = {};
   final Set<String> _inFlightPages = {};
   final Set<String> _queuedAutoUpdatePages = {};
+  final Set<String> _unpublishingPages = {};
 
   PublishController(this._ref);
 
@@ -90,6 +93,8 @@ class PublishController {
     _debounceTimers.remove(pageId)?.cancel();
     _ref.read(isPagePublishingProvider(pageId).notifier).state = true;
     _inFlightPages.add(pageId);
+    final done = Completer<void>();
+    _inFlightOperations[pageId] = done.future;
     try {
       final result = await _ref.read(publishServiceProvider).publishPage(
             pageId,
@@ -98,9 +103,12 @@ class PublishController {
       _invalidatePageProviders(pageId);
       return result;
     } finally {
+      unawaited(_inFlightOperations.remove(pageId));
       _inFlightPages.remove(pageId);
+      if (!done.isCompleted) done.complete();
       _ref.read(isPagePublishingProvider(pageId).notifier).state = false;
-      if (_queuedAutoUpdatePages.remove(pageId)) {
+      if (_queuedAutoUpdatePages.remove(pageId) &&
+          !_unpublishingPages.contains(pageId)) {
         scheduleAutoUpdate(pageId);
       }
     }
@@ -109,17 +117,43 @@ class PublishController {
   Future<void> unpublish(String pageId) async {
     _debounceTimers.remove(pageId)?.cancel();
     _queuedAutoUpdatePages.remove(pageId);
+    _unpublishingPages.add(pageId);
     _ref.read(isPagePublishingProvider(pageId).notifier).state = true;
     try {
+      // Wait for any in-flight publish/auto-update to finish first so a stale
+      // POST /api/publish cannot recreate the page after DELETE completes.
+      final inFlight = _inFlightOperations[pageId];
+      if (inFlight != null) {
+        await inFlight.catchError((_) {});
+      }
       await _ref.read(publishServiceProvider).unpublishPage(pageId);
       _invalidatePageProviders(pageId);
     } finally {
+      _unpublishingPages.remove(pageId);
       _ref.read(isPagePublishingProvider(pageId).notifier).state = false;
+    }
+  }
+
+  /// Attempts to unpublish [page] if it currently has a published slug.
+  ///
+  /// Returns `true` if there was nothing to unpublish or unpublishing
+  /// succeeded, and `false` if unpublishing failed (for example, offline or
+  /// server unconfigured/unreachable).
+  Future<bool> unpublishIfPublished(entity.Page page) async {
+    final slug = page.publishedSlug;
+    if (slug == null || slug.isEmpty) return true;
+    try {
+      await unpublish(page.id);
+      return true;
+    } catch (e) {
+      debugPrint('Failed to unpublish ${page.id}: $e');
+      return false;
     }
   }
 
   /// Schedules a silent debounced republish when an already-published note is edited.
   void scheduleAutoUpdate(String pageId) {
+    if (_unpublishingPages.contains(pageId)) return;
     _debounceTimers.remove(pageId)?.cancel();
     _debounceTimers[pageId] = Timer(const Duration(seconds: 3), () {
       _debounceTimers.remove(pageId);
@@ -132,20 +166,25 @@ class PublishController {
     final pending = _debounceTimers.remove(pageId);
     if (pending != null) {
       pending.cancel();
-      unawaited(_runSilentAutoUpdate(pageId));
+      if (!_unpublishingPages.contains(pageId)) {
+        unawaited(_runSilentAutoUpdate(pageId));
+      }
     }
   }
 
   Future<void> _runSilentAutoUpdate(String pageId) async {
     try {
+      if (_unpublishingPages.contains(pageId)) return;
       final config = await _ref.read(publishConfigServiceProvider).loadConfig();
       if (!config.isConfigured || !config.autoUpdate) return;
+      if (_unpublishingPages.contains(pageId)) return;
 
       final page = await _ref.read(pageProvider(pageId).future);
       if (page == null ||
           page.deleted ||
           page.publishedSlug == null ||
-          page.publishedSlug!.isEmpty) {
+          page.publishedSlug!.isEmpty ||
+          _unpublishingPages.contains(pageId)) {
         return;
       }
 
@@ -155,12 +194,17 @@ class PublishController {
       }
 
       _inFlightPages.add(pageId);
+      final done = Completer<void>();
+      _inFlightOperations[pageId] = done.future;
       try {
         await _ref.read(publishServiceProvider).publishPage(pageId);
         _invalidatePageProviders(pageId);
       } finally {
+        unawaited(_inFlightOperations.remove(pageId));
         _inFlightPages.remove(pageId);
-        if (_queuedAutoUpdatePages.remove(pageId)) {
+        if (!done.isCompleted) done.complete();
+        if (_queuedAutoUpdatePages.remove(pageId) &&
+            !_unpublishingPages.contains(pageId)) {
           scheduleAutoUpdate(pageId);
         }
       }

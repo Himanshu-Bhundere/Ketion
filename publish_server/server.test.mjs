@@ -1,5 +1,11 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import {
+  existsSync,
+  mkdtempSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -12,7 +18,7 @@ process.env.PUBLISH_API_KEY = 'test-secret-key-12345';
 process.env.MEDIA_LIMIT_BYTES = String(5000);
 process.env.PUBLIC_BASE_URL = 'https://ketion-pages.duckdns.org';
 
-const { server, db } = await import('./server.mjs');
+const { server, db, runMaintenanceSweep } = await import('./server.mjs');
 await new Promise((r) => (server.listening ? r() : server.once('listening', r)));
 const { port } = server.address();
 const BASE = `http://127.0.0.1:${port}`;
@@ -174,4 +180,105 @@ test('upload, dedup, quota enforcement, range streaming, publish, XSS escape, un
   const qAfter = await (await fetch(`${BASE}/api/quota`, { headers: AUTH })).json();
   assert.equal(qAfter.usedBytes, 0);
   assert.equal(qAfter.pageCount, 0);
+});
+
+test('shared media survives partial unpublish, in-flight uploads survive other deletes, and sweep cleans stale orphans/temp files', async () => {
+  // Upload shared file used by page-s1 and page-s2
+  const sharedBytes = Buffer.from('shared-media-bytes');
+  const sharedUp = await fetch(`${BASE}/api/media/upload`, {
+    method: 'PUT',
+    headers: {
+      ...AUTH,
+      'Content-Type': 'text/plain',
+      'x-file-name': 'shared.txt',
+      'x-sha256': 'b'.repeat(64),
+    },
+    body: sharedBytes,
+  });
+  assert.equal(sharedUp.status, 201);
+  const { mediaId: sharedId } = await sharedUp.json();
+
+  const p1 = await (
+    await fetch(`${BASE}/api/publish`, {
+      method: 'POST',
+      headers: { ...AUTH, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        pageId: 'page-s1',
+        title: 'Shared 1',
+        blocks: [{ type: 'file', mediaId: sharedId, caption: 'shared' }],
+      }),
+    })
+  ).json();
+
+  const p2 = await (
+    await fetch(`${BASE}/api/publish`, {
+      method: 'POST',
+      headers: { ...AUTH, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        pageId: 'page-s2',
+        title: 'Shared 2',
+        blocks: [{ type: 'file', mediaId: sharedId, caption: 'shared' }],
+      }),
+    })
+  ).json();
+
+  // Simulate another client uploading media mid-publish (not yet linked to any page)
+  const inflightUp = await fetch(`${BASE}/api/media/upload`, {
+    method: 'PUT',
+    headers: {
+      ...AUTH,
+      'Content-Type': 'text/plain',
+      'x-file-name': 'inflight.txt',
+      'x-sha256': 'c'.repeat(64),
+    },
+    body: Buffer.from('inflight-data'),
+  });
+  assert.equal(inflightUp.status, 201);
+  const { mediaId: inflightId } = await inflightUp.json();
+
+  // Deleting page-s1 must keep BOTH sharedId (used by page-s2) and inflightId (inside grace window)
+  const del1 = await fetch(`${BASE}/api/publish/${p1.slug}`, {
+    method: 'DELETE',
+    headers: AUTH,
+  });
+  assert.equal(del1.status, 200);
+  assert.equal(
+    (await fetch(`${BASE}/api/media/${p2.slug}/${sharedId}`)).status,
+    200,
+  );
+  assert.ok(existsSync(join(tempDir, 'media', inflightId)));
+
+  // Deleting page-s2 immediately deletes sharedId while still keeping fresh inflightId
+  const del2 = await fetch(`${BASE}/api/publish/${p2.slug}`, {
+    method: 'DELETE',
+    headers: AUTH,
+  });
+  assert.equal(del2.status, 200);
+  assert.ok(!existsSync(join(tempDir, 'media', sharedId)));
+  assert.ok(existsSync(join(tempDir, 'media', inflightId)));
+
+  // Create a stale .part temp file and an untracked ghost file in media/
+  const stalePart = join(tempDir, 'tmp', 'abandoned.part');
+  const ghostFile = join(tempDir, 'media', 'untracked_ghost_file');
+  writeFileSync(stalePart, 'partial');
+  writeFileSync(ghostFile, 'ghost');
+  const oldDate = new Date(Date.now() - 2 * 60 * 60 * 1000);
+  utimesSync(stalePart, oldDate, oldDate);
+  utimesSync(ghostFile, oldDate, oldDate);
+
+  // Backdate inflightId row so the sweep treats it as abandoned
+  db.prepare('UPDATE media_files SET created_at = ? WHERE id = ?').run(
+    oldDate.getTime(),
+    inflightId,
+  );
+
+  const sweep = runMaintenanceSweep();
+  assert.equal(sweep.removedTempFiles, 1);
+  assert.equal(sweep.removedUntrackedFiles, 1);
+  assert.ok(!existsSync(stalePart));
+  assert.ok(!existsSync(ghostFile));
+  assert.ok(!existsSync(join(tempDir, 'media', inflightId)));
+
+  const qEnd = await (await fetch(`${BASE}/api/quota`, { headers: AUTH })).json();
+  assert.equal(qEnd.usedBytes, 0);
 });

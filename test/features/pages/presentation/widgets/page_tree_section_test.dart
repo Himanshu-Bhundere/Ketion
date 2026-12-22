@@ -11,6 +11,18 @@ import 'package:ketion/features/pages/domain/repositories/page_repository.dart';
 import 'package:ketion/features/pages/presentation/providers/page_providers.dart';
 import 'package:ketion/features/pages/presentation/widgets/list_dialogs.dart';
 import 'package:ketion/features/pages/presentation/widgets/page_tree_section.dart';
+import 'package:ketion/features/publish/presentation/providers/publish_providers.dart';
+
+class _RecordingPublishController extends PublishController {
+  final List<String> unpublishedPageIds = [];
+
+  _RecordingPublishController(super.ref);
+
+  @override
+  Future<void> unpublish(String pageId) async {
+    unpublishedPageIds.add(pageId);
+  }
+}
 
 class _FakePageRepository implements PageRepository {
   final List<entity.Page> createdPages = [];
@@ -618,6 +630,70 @@ void main() {
       expect(pageRepo.deletedPageIds, contains('n-a'));
       expect(find.text('Alpha Updated'), findsNothing);
       expect(find.text('Beta'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'note three-dot menu unpublishes a published note before deleting it',
+    (tester) async {
+      final colRepo = _FakeCollectionRepository()
+        ..collections.add(
+          Collection(id: 'c-1', name: 'Work', createdAt: base, updatedAt: base),
+        );
+      final pubNote = entity.Page(
+        id: 'n-pub',
+        title: 'Public Doc',
+        createdAt: base,
+        updatedAt: base,
+        publishedSlug: 'p' * 43,
+        publishedUrl: 'https://example.com/p/${'p' * 43}',
+        publishedAt: base,
+      );
+      colRepo.pageIdsByCollection['c-1'] = {'n-pub'};
+      final pageRepo = _FakePageRepository()..seed([pubNote]);
+      late _RecordingPublishController publishController;
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            collectionRepositoryProvider.overrideWithValue(colRepo),
+            pageRepositoryProvider.overrideWithValue(pageRepo),
+            publishControllerProvider.overrideWith((ref) {
+              publishController = _RecordingPublishController(ref);
+              return publishController;
+            }),
+            allPagesProvider.overrideWith(
+              (ref) async => pageRepo.pagesById.values.toList(),
+            ),
+            listPagesMapProvider.overrideWith((ref) async {
+              return {
+                'c-1': (colRepo.pageIdsByCollection['c-1'] ?? const <String>{})
+                    .map((id) => pageRepo.pagesById[id])
+                    .whereType<entity.Page>()
+                    .toList(),
+              };
+            }),
+          ],
+          child: const MaterialApp(
+            home: Scaffold(
+              body: PageTreeSection(headerLabel: 'Pages'),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Work'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Note options'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Delete note'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
+      await tester.pumpAndSettle();
+
+      expect(publishController.unpublishedPageIds, equals(['n-pub']));
+      expect(pageRepo.deletedPageIds, contains('n-pub'));
     },
   );
 }

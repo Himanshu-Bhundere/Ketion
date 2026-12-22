@@ -12,7 +12,23 @@ import 'package:ketion/features/sync/data/repositories/sync_queue_repository_imp
 import 'package:ketion/features/sync/presentation/providers/sync_providers.dart';
 import 'package:ketion/features/pages/presentation/pages/notes_page.dart';
 import 'package:ketion/features/pages/presentation/providers/page_providers.dart';
+import 'package:ketion/features/publish/presentation/providers/publish_providers.dart';
 import 'package:ketion/core/utils/logger.dart';
+
+class _RecordingPublishController extends PublishController {
+  final List<String> unpublishedPageIds = [];
+  bool shouldFail;
+
+  _RecordingPublishController(super.ref, {this.shouldFail = false});
+
+  @override
+  Future<void> unpublish(String pageId) async {
+    unpublishedPageIds.add(pageId);
+    if (shouldFail) {
+      throw StateError('offline');
+    }
+  }
+}
 
 void main() {
   late AppDatabase database;
@@ -234,6 +250,60 @@ void main() {
 
         expect(find.text('Grid Note 1'), findsNothing);
         expect(find.text('Grid Note 2'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'Multi-select delete unpublishes published notes and warns if unpublish fails',
+      (tester) async {
+        final now = DateTime.now().toUtc();
+        await pageRepo.createPage(
+          Page(
+            id: 'pub-1',
+            title: 'Published Note',
+            createdAt: now,
+            updatedAt: now,
+            publishedSlug: 's' * 43,
+            publishedUrl: 'https://example.com/p/${'s' * 43}',
+            publishedAt: now,
+          ),
+        );
+
+        late _RecordingPublishController recordingController;
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              appDatabaseProvider.overrideWithValue(database),
+              syncQueueRepositoryProvider.overrideWithValue(syncQueue),
+              pageRepositoryProvider.overrideWithValue(pageRepo),
+              publishControllerProvider.overrideWith((ref) {
+                recordingController =
+                    _RecordingPublishController(ref, shouldFail: true);
+                return recordingController;
+              }),
+            ],
+            child: const MaterialApp(
+              home: NotesPage(),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byTooltip('Select notes'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Published Note'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Delete (1)'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
+        await tester.pumpAndSettle();
+
+        expect(recordingController.unpublishedPageIds, equals(['pub-1']));
+        expect(find.text('No notes yet'), findsOneWidget);
+        expect(
+          find.textContaining('could not remove 1 published web link'),
+          findsOneWidget,
+        );
       },
     );
   });

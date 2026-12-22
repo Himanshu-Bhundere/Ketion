@@ -4,6 +4,7 @@ import 'package:ketion/core/theme/app_spacing.dart';
 import 'package:ketion/core/theme/app_typography.dart';
 import 'package:ketion/features/pages/domain/entities/page.dart' as entity;
 import 'package:ketion/features/pages/presentation/providers/page_providers.dart';
+import 'package:ketion/features/publish/presentation/providers/publish_providers.dart';
 import 'package:ketion/features/sync/presentation/widgets/sync_guard_dialog.dart';
 
 class TrashPage extends ConsumerWidget {
@@ -79,6 +80,8 @@ class TrashPage extends ConsumerWidget {
         actionDescription: 'permanently delete this note',
       );
       if (!canDelete || !context.mounted) return;
+      final unpublishedOk =
+          await ref.read(publishControllerProvider).unpublishIfPublished(page);
       final repo = ref.read(pageRepositoryProvider);
       final result = await repo.permanentlyDeletePage(page.id);
       result.fold(
@@ -91,7 +94,13 @@ class TrashPage extends ConsumerWidget {
           ref.invalidate(pageProvider(page.id));
           if (context.mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(content: Text('Note permanently deleted')),
+              SnackBar(
+                content: Text(
+                  unpublishedOk
+                      ? 'Note permanently deleted'
+                      : 'Note permanently deleted, but could not remove its published web link.',
+                ),
+              ),
             );
           }
         },
@@ -139,6 +148,18 @@ class TrashPage extends ConsumerWidget {
         actionDescription: 'empty Trash',
       );
       if (!canEmpty || !context.mounted) return;
+      final publishController = ref.read(publishControllerProvider);
+      var unpublishFailedCount = 0;
+      List<entity.Page> trashedPages = const [];
+      try {
+        trashedPages = await ref.read(deletedPagesProvider.future);
+      } catch (_) {}
+      for (final page in trashedPages) {
+        final ok = await publishController.unpublishIfPublished(page);
+        if (!ok) {
+          unpublishFailedCount += 1;
+        }
+      }
       final repo = ref.read(pageRepositoryProvider);
       final result = await repo.emptyTrash();
       result.fold(
@@ -150,7 +171,14 @@ class TrashPage extends ConsumerWidget {
           ref.invalidate(templatePagesProvider);
           if (context.mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(content: Text('Trash emptied')),
+              SnackBar(
+                content: Text(
+                  unpublishFailedCount == 0
+                      ? 'Trash emptied'
+                      : 'Trash emptied, but could not remove $unpublishFailedCount published web '
+                          '${unpublishFailedCount == 1 ? 'link' : 'links'}.',
+                ),
+              ),
             );
           }
         },

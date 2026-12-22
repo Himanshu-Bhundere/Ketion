@@ -262,20 +262,26 @@ class EditorTopBar extends ConsumerWidget implements PreferredSizeWidget {
                         actionDescription: 'move this note to Trash',
                       );
                       if (!canTrash || !context.mounted) return;
-                      if (page.publishedSlug != null &&
-                          page.publishedSlug!.isNotEmpty) {
-                        try {
-                          await ref
-                              .read(publishControllerProvider)
-                              .unpublish(pageId);
-                        } catch (_) {}
-                      }
+                      final messenger = ScaffoldMessenger.maybeOf(context);
+                      final unpublishedOk = await ref
+                          .read(publishControllerProvider)
+                          .unpublishIfPublished(page);
                       final deleteUseCase = ref.read(deletePageUseCaseProvider);
                       await deleteUseCase(pageId);
                       ref.invalidate(allPagesProvider);
                       ref.invalidate(recentPagesProvider);
                       ref.invalidate(favoritePagesProvider);
                       ref.invalidate(deletedPagesProvider);
+                      if (!unpublishedOk) {
+                        messenger?.showSnackBar(
+                          const SnackBar(
+                            content: Text(
+                              'Moved to Trash, but could not remove its published web link. '
+                              'It will be retried when permanently deleted.',
+                            ),
+                          ),
+                        );
+                      }
                       if (context.mounted) {
                         if (onPageTrashed != null) {
                           onPageTrashed!();

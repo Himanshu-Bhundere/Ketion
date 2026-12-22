@@ -6,6 +6,7 @@ import 'package:ketion/features/home/presentation/providers/desktop_tabs_provide
 import 'package:ketion/features/home/presentation/providers/home_providers.dart';
 import 'package:ketion/features/pages/domain/entities/page.dart' as entity;
 import 'package:ketion/features/pages/presentation/providers/page_providers.dart';
+import 'package:ketion/features/publish/presentation/providers/publish_providers.dart';
 import 'package:ketion/features/sync/presentation/widgets/sync_guard_dialog.dart';
 
 /// Finds an existing list matching [name] (trimmed, case-insensitive).
@@ -1094,6 +1095,11 @@ Future<bool> confirmAndDeleteNote(
   );
   if (!canTrash) return false;
 
+  final latestResult = await ref.read(pageRepositoryProvider).getPage(page.id);
+  final latestPage = latestResult.fold((fetched) => fetched, (_) => page);
+  final unpublishedOk =
+      await ref.read(publishControllerProvider).unpublishIfPublished(latestPage);
+
   final result = await ref.read(deletePageUseCaseProvider)(page.id);
   return result.fold(
     (_) {
@@ -1106,7 +1112,13 @@ Future<bool> confirmAndDeleteNote(
       ref.invalidate(pageProvider(page.id));
       ref.invalidate(pageCollectionsFutureProvider(page.id));
       messenger?.showSnackBar(
-        SnackBar(content: Text('Moved "$displayTitle" to Trash')),
+        SnackBar(
+          content: Text(
+            unpublishedOk
+                ? 'Moved "$displayTitle" to Trash'
+                : 'Moved "$displayTitle" to Trash, but could not remove its published web link.',
+          ),
+        ),
       );
       return true;
     },

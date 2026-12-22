@@ -10,6 +10,7 @@ import 'package:ketion/features/home/presentation/providers/desktop_tabs_provide
 import 'package:ketion/features/pages/domain/entities/page.dart' as entity;
 import 'package:ketion/features/pages/presentation/providers/page_providers.dart';
 import 'package:ketion/features/pages/presentation/widgets/list_dialogs.dart';
+import 'package:ketion/features/publish/presentation/providers/publish_providers.dart';
 import 'package:ketion/features/sync/presentation/widgets/sync_guard_dialog.dart';
 import 'package:ketion/features/tags/presentation/providers/tag_providers.dart';
 import '../widgets/page_cover_image.dart';
@@ -123,12 +124,22 @@ class _NotesPageState extends ConsumerState<NotesPage> {
 
     setState(() => _isDeleting = true);
     final messenger = ScaffoldMessenger.maybeOf(context);
+    final pageRepo = ref.read(pageRepositoryProvider);
+    final publishController = ref.read(publishControllerProvider);
     final deleteUseCase = ref.read(deletePageUseCaseProvider);
     final tabsNotifier = ref.read(desktopEditorTabsProvider.notifier);
 
     final deletedIds = <String>[];
     final failedIds = <String>[];
+    var unpublishFailedCount = 0;
     for (final page in toDelete) {
+      final latestResult = await pageRepo.getPage(page.id);
+      final latestPage = latestResult.fold((fetched) => fetched, (_) => page);
+      final unpublishedOk =
+          await publishController.unpublishIfPublished(latestPage);
+      if (!unpublishedOk) {
+        unpublishFailedCount += 1;
+      }
       final result = await deleteUseCase(page.id);
       if (result.isSuccess) {
         deletedIds.add(page.id);
@@ -163,13 +174,18 @@ class _NotesPageState extends ConsumerState<NotesPage> {
       }
     });
 
+    final unpublishWarning = unpublishFailedCount > 0
+        ? ' (could not remove $unpublishFailedCount published web '
+            '${unpublishFailedCount == 1 ? 'link' : 'links'})'
+        : '';
+
     if (failedIds.isEmpty) {
       messenger?.showSnackBar(
         SnackBar(
           content: Text(
             deletedIds.length == 1
-                ? 'Moved "$singleTitle" to Trash'
-                : 'Moved ${deletedIds.length} notes to Trash',
+                ? 'Moved "$singleTitle" to Trash$unpublishWarning'
+                : 'Moved ${deletedIds.length} notes to Trash$unpublishWarning',
           ),
         ),
       );
@@ -181,7 +197,7 @@ class _NotesPageState extends ConsumerState<NotesPage> {
       messenger?.showSnackBar(
         SnackBar(
           content: Text(
-            'Moved ${deletedIds.length} notes to Trash; '
+            'Moved ${deletedIds.length} notes to Trash$unpublishWarning; '
             'failed to delete ${failedIds.length}.',
           ),
         ),

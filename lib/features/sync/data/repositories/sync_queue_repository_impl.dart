@@ -150,6 +150,21 @@ class SyncQueueRepositoryImpl implements SyncQueueRepository {
             ]);
           items = await batchQuery.get();
         } else {
+          // Do not skip ahead and upload newer child batches while an earlier
+          // batch is still waiting in retry backoff (e.g., page create vs block
+          // update), which would publish out-of-order foreign key dependencies.
+          final anyWaiting = await (_db.select(_db.syncQueue)
+                ..where(
+                  (tbl) =>
+                      tbl.status.equals(SyncQueueItemStatus.waiting.name) &
+                      tbl.batchId.isNotNull(),
+                )
+                ..limit(1))
+              .getSingleOrNull();
+          if (anyWaiting != null) {
+            return const Success([]);
+          }
+
           // 2. Claim a pre-grouped atomic pending batch (e.g. splitBlock/mergeBlocks)
           final preGroupedQuery = _db.select(_db.syncQueue)
             ..where(

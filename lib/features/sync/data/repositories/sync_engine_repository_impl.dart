@@ -26,6 +26,18 @@ import 'package:ketion/features/sync/data/utils/sync_entity_applier.dart';
 
 typedef SyncProgressCallback = void Function(double progress, String message);
 
+class _DownloadedBatchOutcome {
+  final List<Map<String, dynamic>> deferredChanges;
+  final String? lastDeferredBatchId;
+  final Object? lastDeferredError;
+
+  const _DownloadedBatchOutcome({
+    this.deferredChanges = const [],
+    this.lastDeferredBatchId,
+    this.lastDeferredError,
+  });
+}
+
 class SyncEngineRepositoryImpl implements SyncEngineRepository {
   final SyncProvider _syncProvider;
   final AuthService _authService;
@@ -599,6 +611,9 @@ class SyncEngineRepositoryImpl implements SyncEngineRepository {
     _reportProgress(0.58, 'Checking for remote updates...');
     String? currentCursor = syncState.lastDriveCursor;
     bool hasMorePages = true;
+    final deferredChanges = <Map<String, dynamic>>[];
+    String? lastDeferredBatchId;
+    Object? lastDeferredError;
 
     if (currentCursor == null) {
       final startTokenRes = await _syncProvider.getStartPageToken();
@@ -629,13 +644,23 @@ class SyncEngineRepositoryImpl implements SyncEngineRepository {
         }
 
         final historyResult = (historyRes as Success<SyncDownloadResult>).value;
+        final combinedHistory = <Map<String, dynamic>>[
+          ...deferredChanges,
+          ...historyResult.changes,
+        ];
+        deferredChanges.clear();
         final processResult = await _processDownloadedChanges(
-          historyResult.changes,
+          combinedHistory,
           syncState,
         );
-        if (processResult is Error<void>) {
+        if (processResult is Error<_DownloadedBatchOutcome>) {
           return Error(processResult.failure);
         }
+        final outcome =
+            (processResult as Success<_DownloadedBatchOutcome>).value;
+        deferredChanges.addAll(outcome.deferredChanges);
+        lastDeferredBatchId = outcome.lastDeferredBatchId;
+        lastDeferredError = outcome.lastDeferredError;
 
         final nextHistory = historyResult.nextCursor;
         if (nextHistory == historyCursor) break;
@@ -665,18 +690,31 @@ class SyncEngineRepositoryImpl implements SyncEngineRepository {
           (downloadRes as Success<SyncDownloadResult>).value;
       final changes = downloadResult.changes;
 
-      final processResult = await _processDownloadedChanges(changes, syncState);
-      if (processResult is Error<void>) {
+      final combinedChanges = <Map<String, dynamic>>[
+        ...deferredChanges,
+        ...changes,
+      ];
+      deferredChanges.clear();
+      final processResult =
+          await _processDownloadedChanges(combinedChanges, syncState);
+      if (processResult is Error<_DownloadedBatchOutcome>) {
         return Error(processResult.failure);
       }
+      final outcome = (processResult as Success<_DownloadedBatchOutcome>).value;
+      deferredChanges.addAll(outcome.deferredChanges);
+      lastDeferredBatchId = outcome.lastDeferredBatchId;
+      lastDeferredError = outcome.lastDeferredError;
 
       final newCursor = downloadResult.nextCursor ?? currentCursor;
       final stuckCursor = newCursor == currentCursor && downloadResult.hasMore;
       hasMorePages = downloadResult.hasMore && !stuckCursor;
 
-      if (newCursor != syncState.lastDriveCursor ||
-          newCursor != initialSavedCursor ||
-          changes.isNotEmpty) {
+      // Only advance the persisted cursor once all deferred foreign-key batches
+      // have been applied; otherwise the next sync must re-fetch them.
+      if (deferredChanges.isEmpty &&
+          (newCursor != syncState.lastDriveCursor ||
+              newCursor != initialSavedCursor ||
+              changes.isNotEmpty)) {
         syncState = syncState.copyWith(
           lastSyncTime: DateTime.now().toUtc(),
           lastDriveCursor: newCursor,
@@ -684,6 +722,16 @@ class SyncEngineRepositoryImpl implements SyncEngineRepository {
         await _stateRepository.saveSyncState(syncState);
       }
       currentCursor = newCursor;
+    }
+
+    if (deferredChanges.isNotEmpty) {
+      final batchLabel = lastDeferredBatchId ?? 'unbatched';
+      return Error(
+        SyncFailure(
+          'Waiting for missing parent data for batch $batchLabel. '
+          'Please sync your other device first, then retry. ($lastDeferredError)',
+        ),
+      );
     }
 
     // 5. Merge duplicate active collections created concurrently across devices.
@@ -912,7 +960,158 @@ class SyncEngineRepositoryImpl implements SyncEngineRepository {
     return result;
   }
 
-  Future<Result<void>> _processDownloadedChanges(
+  bool _isForeignKeyConstraintError(Object error) {
+    final text = error.toString();
+    return text.contains('FOREIGN KEY constraint failed') ||
+        text.contains('SqliteException(787)') ||
+        text.contains('code 787');
+  }
+
+  Future<bool> _applyBatchTransaction({
+    required String batchId,
+    required List<Map<String, dynamic>> batchChanges,
+    required SyncStateEntity syncState,
+  }) async {
+    var appliedAnyRow = false;
+    await _db.transaction(() async {
+      final existingBatch = await (_db.select(_db.processedBatches)
+            ..where((tbl) => tbl.batchId.equals(batchId)))
+          .getSingleOrNull();
+      if (existingBatch != null) return;
+
+      for (final change in batchChanges) {
+        final operation = change['operation'];
+        final table = change['table'];
+        final payload = change['payload'];
+        final version = change['version'];
+        final updatedAt = change['updatedAt'];
+        final entityId = change['id'] ?? change['entityId'];
+
+        if (operation == null ||
+            table == null ||
+            payload == null ||
+            version == null ||
+            updatedAt == null ||
+            entityId == null) {
+          throw const FormatException('Invalid protocol schema in batch');
+        }
+        if (operation != 'create' &&
+            operation != 'update' &&
+            operation != 'delete' &&
+            operation != 'restore' &&
+            operation != 'upsert') {
+          throw const FormatException('Invalid operation in batch');
+        }
+
+        if (payload is Map) {
+          if (payload['id'] != null && payload['id'] != entityId) {
+            throw const FormatException(
+              'Payload id does not match change id',
+            );
+          }
+        }
+      }
+
+      final orderedChanges = _orderChangesForDependencies(batchChanges);
+
+      for (final change in orderedChanges) {
+        final remoteDeviceId = change['deviceId'] as String?;
+        final table = change['table'] as String;
+        final entityId = (change['id'] ?? change['entityId']) as String;
+        final operation = change['operation'] as String;
+        final rawPayload = change['payload'] as Map;
+        final payload = Map<String, dynamic>.from(rawPayload);
+        final version = change['version'] as int;
+        final updatedAt = change['updatedAt'] as String;
+
+        final resolution = await _conflictResolver.resolveConflict(
+          table: table,
+          entityId: entityId,
+          operation: operation,
+          remoteVersion: version,
+          remoteUpdatedAtUtc: DateTime.parse(updatedAt).toUtc(),
+          localDeviceId: syncState.deviceId,
+          remoteDeviceId: remoteDeviceId ?? 'unknown',
+        );
+
+        if (resolution == ConflictResolution.applyRemote) {
+          await _entityApplier.applyResolvedEntity(
+            table,
+            entityId,
+            payload,
+            operation: operation,
+          );
+          appliedAnyRow = true;
+        }
+      }
+
+      final remoteDeviceId = batchChanges.first['deviceId'] as String?;
+      await _db.into(_db.processedBatches).insert(
+            ProcessedBatchesCompanion(
+              batchId: Value(batchId),
+              deviceId: Value(remoteDeviceId ?? 'unknown'),
+              processedAt: Value(DateTime.now().toUtc()),
+            ),
+            mode: InsertMode.insertOrIgnore,
+          );
+    });
+    return appliedAnyRow;
+  }
+
+  Future<bool> _applyUnbatchedTransaction({
+    required Map<String, dynamic> change,
+    required SyncStateEntity syncState,
+  }) async {
+    var applied = false;
+    await _db.transaction(() async {
+      final remoteDeviceId = change['deviceId'] as String?;
+      final table = change['table'] as String?;
+      final entityId = change['id'] as String? ?? change['entityId'] as String?;
+      final operation = change['operation'] as String?;
+      final rawPayload = change['payload'];
+      final payload =
+          rawPayload is Map ? Map<String, dynamic>.from(rawPayload) : null;
+
+      if (table != null &&
+          entityId != null &&
+          operation != null &&
+          payload != null) {
+        final version =
+            change['version'] as int? ?? payload['version'] as int?;
+        final updatedAtStr =
+            change['updatedAt'] as String? ?? payload['updatedAt'] as String?;
+
+        if (version == null || updatedAtStr == null) {
+          throw const FormatException(
+            'Missing version or updatedAt in unbatched change',
+          );
+        }
+
+        final resolution = await _conflictResolver.resolveConflict(
+          table: table,
+          entityId: entityId,
+          operation: operation,
+          remoteVersion: version,
+          remoteUpdatedAtUtc: DateTime.parse(updatedAtStr).toUtc(),
+          localDeviceId: syncState.deviceId,
+          remoteDeviceId: remoteDeviceId ?? 'unknown',
+        );
+
+        if (resolution == ConflictResolution.applyRemote) {
+          await _entityApplier.applyResolvedEntity(
+            table,
+            entityId,
+            payload,
+            operation: operation,
+          );
+          applied = true;
+        }
+      }
+    });
+    return applied;
+  }
+
+  Future<Result<_DownloadedBatchOutcome>> _processDownloadedChanges(
     List<Map<String, dynamic>> changes,
     SyncStateEntity syncState,
   ) async {
@@ -927,150 +1126,82 @@ class SyncEngineRepositoryImpl implements SyncEngineRepository {
       }
     }
 
-    for (final entry in batches.entries) {
-      final batchId = entry.key;
-      final batchChanges = entry.value;
+    var remainingBatches =
+        List<MapEntry<String, List<Map<String, dynamic>>>>.from(
+      batches.entries,
+    );
+    var remainingUnbatched = _orderChangesForDependencies(unbatchedChanges);
 
-      try {
-        await _db.transaction(() async {
-          final existingBatch = await (_db.select(_db.processedBatches)
-                ..where((tbl) => tbl.batchId.equals(batchId)))
-              .getSingleOrNull();
-          if (existingBatch != null) return;
+    var madeProgress = true;
+    String? lastDeferredBatchId;
+    Object? lastDeferredError;
 
-          for (final change in batchChanges) {
-            final operation = change['operation'];
-            final table = change['table'];
-            final payload = change['payload'];
-            final version = change['version'];
-            final updatedAt = change['updatedAt'];
-            final entityId = change['id'] ?? change['entityId'];
+    // Retry batches/changes that fail due to missing foreign-key parents so
+    // out-of-order batches (e.g., block update arriving before page create)
+    // converge cleanly regardless of Drive listing order.
+    while ((remainingBatches.isNotEmpty || remainingUnbatched.isNotEmpty) &&
+        madeProgress) {
+      madeProgress = false;
+      final nextBatches = <MapEntry<String, List<Map<String, dynamic>>>>[];
+      final nextUnbatched = <Map<String, dynamic>>[];
+      lastDeferredBatchId = null;
+      lastDeferredError = null;
 
-            if (operation == null ||
-                table == null ||
-                payload == null ||
-                version == null ||
-                updatedAt == null ||
-                entityId == null) {
-              throw const FormatException('Invalid protocol schema in batch');
-            }
-            if (operation != 'create' &&
-                operation != 'update' &&
-                operation != 'delete' &&
-                operation != 'restore' &&
-                operation != 'upsert') {
-              throw const FormatException('Invalid operation in batch');
-            }
-
-            if (payload is Map) {
-              if (payload['id'] != null && payload['id'] != entityId) {
-                throw const FormatException(
-                  'Payload id does not match change id',
-                );
-              }
-            }
-          }
-
-          final orderedChanges = _orderChangesForDependencies(batchChanges);
-
-          for (final change in orderedChanges) {
-            final remoteDeviceId = change['deviceId'] as String?;
-            final table = change['table'] as String;
-            final entityId = (change['id'] ?? change['entityId']) as String;
-            final operation = change['operation'] as String;
-            final rawPayload = change['payload'] as Map;
-            final payload = Map<String, dynamic>.from(rawPayload);
-            final version = change['version'] as int;
-            final updatedAt = change['updatedAt'] as String;
-
-            final resolution = await _conflictResolver.resolveConflict(
-              table: table,
-              entityId: entityId,
-              operation: operation,
-              remoteVersion: version,
-              remoteUpdatedAtUtc: DateTime.parse(updatedAt).toUtc(),
-              localDeviceId: syncState.deviceId,
-              remoteDeviceId: remoteDeviceId ?? 'unknown',
+      for (final entry in remainingBatches) {
+        try {
+          final applied = await _applyBatchTransaction(
+            batchId: entry.key,
+            batchChanges: entry.value,
+            syncState: syncState,
+          );
+          if (applied) madeProgress = true;
+        } catch (e) {
+          if (_isForeignKeyConstraintError(e)) {
+            nextBatches.add(entry);
+            lastDeferredBatchId = entry.key;
+            lastDeferredError = e;
+          } else {
+            return Error(
+              SyncFailure('Failed processing batch ${entry.key}: $e'),
             );
-
-            if (resolution == ConflictResolution.applyRemote) {
-              await _entityApplier.applyResolvedEntity(
-                table,
-                entityId,
-                payload,
-                operation: operation,
-              );
-            }
           }
-
-          final remoteDeviceId = batchChanges.first['deviceId'] as String?;
-          await _db.into(_db.processedBatches).insert(
-                ProcessedBatchesCompanion(
-                  batchId: Value(batchId),
-                  deviceId: Value(remoteDeviceId ?? 'unknown'),
-                  processedAt: Value(DateTime.now().toUtc()),
-                ),
-                mode: InsertMode.insertOrIgnore,
-              );
-        });
-      } catch (e) {
-        return Error(SyncFailure('Failed processing batch $batchId: $e'));
+        }
       }
+
+      for (final change in remainingUnbatched) {
+        try {
+          final applied = await _applyUnbatchedTransaction(
+            change: change,
+            syncState: syncState,
+          );
+          if (applied) madeProgress = true;
+        } catch (e) {
+          if (_isForeignKeyConstraintError(e)) {
+            nextUnbatched.add(change);
+            lastDeferredBatchId ??= 'unbatched';
+            lastDeferredError ??= e;
+          } else {
+            return Error(
+              SyncFailure('Failed processing unbatched change: $e'),
+            );
+          }
+        }
+      }
+
+      remainingBatches = nextBatches;
+      remainingUnbatched = nextUnbatched;
     }
 
-    final orderedUnbatched = _orderChangesForDependencies(unbatchedChanges);
-    for (final change in orderedUnbatched) {
-      try {
-        await _db.transaction(() async {
-          final remoteDeviceId = change['deviceId'] as String?;
-          final table = change['table'] as String?;
-          final entityId =
-              change['id'] as String? ?? change['entityId'] as String?;
-          final operation = change['operation'] as String?;
-          final rawPayload = change['payload'];
-          final payload = rawPayload is Map
-              ? Map<String, dynamic>.from(rawPayload)
-              : null;
-
-          if (table != null &&
-              entityId != null &&
-              operation != null &&
-              payload != null) {
-            final version =
-                change['version'] as int? ?? payload['version'] as int?;
-            final updatedAtStr = change['updatedAt'] as String? ??
-                payload['updatedAt'] as String?;
-
-            if (version == null || updatedAtStr == null) {
-              throw const FormatException(
-                'Missing version or updatedAt in unbatched change',
-              );
-            }
-
-            final resolution = await _conflictResolver.resolveConflict(
-              table: table,
-              entityId: entityId,
-              operation: operation,
-              remoteVersion: version,
-              remoteUpdatedAtUtc: DateTime.parse(updatedAtStr).toUtc(),
-              localDeviceId: syncState.deviceId,
-              remoteDeviceId: remoteDeviceId ?? 'unknown',
-            );
-
-            if (resolution == ConflictResolution.applyRemote) {
-              await _entityApplier.applyResolvedEntity(
-                table,
-                entityId,
-                payload,
-                operation: operation,
-              );
-            }
-          }
-        });
-      } catch (e) {
-        return Error(SyncFailure('Failed processing unbatched change: $e'));
-      }
-    }
-    return const Success(null);
+    final deferredChanges = <Map<String, dynamic>>[
+      for (final entry in remainingBatches) ...entry.value,
+      ...remainingUnbatched,
+    ];
+    return Success(
+      _DownloadedBatchOutcome(
+        deferredChanges: deferredChanges,
+        lastDeferredBatchId: lastDeferredBatchId,
+        lastDeferredError: lastDeferredError,
+      ),
+    );
   }
 }

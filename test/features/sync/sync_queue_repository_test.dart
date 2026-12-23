@@ -276,4 +276,41 @@ void main() {
     expect(claimed.length, 2);
     expect(claimed.map((e) => e.batchId).toSet(), {'split-batch-1'});
   });
+
+  test(
+      'Does not skip ahead to unbatched pending items while a waiting batch is in backoff',
+      () async {
+    final now = DateTime.now().toUtc();
+    await repository.enqueue(
+      SyncQueueItem(
+        id: 'wait-page-1',
+        entityTable: 'pages',
+        entityId: 'p-1',
+        operation: 'create',
+        payload: '{"id":"p-1"}',
+        batchId: 'batch-1',
+        status: SyncQueueItemStatus.waiting,
+        nextRetryAt: now.add(const Duration(seconds: 30)),
+        createdAt: now,
+      ),
+    );
+    await repository.enqueue(
+      SyncQueueItem(
+        id: 'pending-block-2',
+        entityTable: 'blocks',
+        entityId: 'b-1',
+        operation: 'update',
+        payload: '{"id":"b-1","pageId":"p-1"}',
+        status: SyncQueueItemStatus.pending,
+        createdAt: now.add(const Duration(seconds: 2)),
+      ),
+    );
+
+    final claimRes = await repository.claimNextBatch(
+      limit: 50,
+      leaseDuration: const Duration(minutes: 5),
+    );
+    final claimed = (claimRes as Success<List<SyncQueueItem>>).value;
+    expect(claimed, isEmpty);
+  });
 }

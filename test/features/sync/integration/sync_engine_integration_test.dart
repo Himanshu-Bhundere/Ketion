@@ -1234,5 +1234,126 @@ void main() {
         );
       },
     );
+
+    test(
+      'Defers out-of-order block batch until its parent page batch is applied',
+      () async {
+        final createdAt = DateTime.utc(2027, 1, 2, 6, 16, 41);
+        final updatedAt = DateTime.utc(2027, 1, 2, 6, 16, 50);
+        const pageId = '01a2d50b-0de2-753c-9624-491fcdc3248f';
+        const blockId = '01a2d50b-0de3-7a89-8a61-5eb82c084369';
+
+        // Child block batch arrives BEFORE its parent page creation batch.
+        syncProvider.returnChanges = [
+          {
+            'batchId': 'batch-block-first',
+            'deviceId': 'ios-device',
+            'table': 'blocks',
+            'id': blockId,
+            'operation': 'update',
+            'version': 8,
+            'updatedAt': updatedAt.toIso8601String(),
+            'payload': {
+              'id': blockId,
+              'pageId': pageId,
+              'parentBlockId': null,
+              'type': 'list',
+              'position': 0.0,
+              'data':
+                  '{"spans":[{"text":"Youtube Clipping","bold":false,"italic":false,"underline":false,"strikethrough":false,"code":false,"link":null,"pageLink":null,"pageLinkTitle":null}],"checked":false,"isExpanded":false,"listType":"checklist","runtimeType":"list"}',
+              'version': 8,
+              'deleted': false,
+              'createdAt': createdAt.toIso8601String(),
+              'updatedAt': updatedAt.toIso8601String(),
+            },
+          },
+          {
+            'batchId': 'batch-page-second',
+            'deviceId': 'ios-device',
+            'table': 'pages',
+            'id': pageId,
+            'operation': 'create',
+            'version': 1,
+            'updatedAt': createdAt.toIso8601String(),
+            'payload': {
+              'id': pageId,
+              'parentPageId': null,
+              'title': 'To do',
+              'icon': null,
+              'coverImage': null,
+              'isFavorite': false,
+              'isArchived': false,
+              'deleted': false,
+              'deletedAt': null,
+              'isTemplate': false,
+              'version': 1,
+              'createdAt': createdAt.toIso8601String(),
+              'updatedAt': createdAt.toIso8601String(),
+            },
+          },
+        ];
+
+        final res = await syncEngine.syncNow();
+        expect(res, isA<Success<void>>());
+
+        final page = await (database.select(database.pages)
+              ..where((t) => t.id.equals(pageId)))
+            .getSingle();
+        expect(page.title, 'To do');
+
+        final block = await (database.select(database.blocks)
+              ..where((t) => t.id.equals(blockId)))
+            .getSingle();
+        expect(block.pageId, pageId);
+        expect(block.version, 8);
+      },
+    );
+
+    test(
+      'Does not advance cursor when a batch still lacks its parent page after all downloads',
+      () async {
+        final createdAt = DateTime.utc(2027, 1, 2, 6, 16, 41);
+        final updatedAt = DateTime.utc(2027, 1, 2, 6, 16, 50);
+        const missingPageId = 'missing-parent-page';
+        const blockId = 'orphan-block-1';
+
+        syncProvider.returnChanges = [
+          {
+            'batchId': 'batch-orphan-block',
+            'deviceId': 'ios-device',
+            'table': 'blocks',
+            'id': blockId,
+            'operation': 'update',
+            'version': 2,
+            'updatedAt': updatedAt.toIso8601String(),
+            'payload': {
+              'id': blockId,
+              'pageId': missingPageId,
+              'parentBlockId': null,
+              'type': 'text',
+              'position': 0.0,
+              'data': '{"spans":[],"headingLevel":0,"runtimeType":"text"}',
+              'version': 2,
+              'deleted': false,
+              'createdAt': createdAt.toIso8601String(),
+              'updatedAt': updatedAt.toIso8601String(),
+            },
+          },
+        ];
+
+        final res = await syncEngine.syncNow();
+        expect(res, isA<Error<void>>());
+        final failure = (res as Error<void>).failure;
+        expect(failure.message, contains('batch-orphan-block'));
+        expect(failure.message, contains('missing parent data'));
+
+        final state = await syncStateRepo.getSyncState(
+          'test_device',
+          'fake_provider',
+        );
+        final saved = (state as Success<SyncStateEntity?>).value;
+        expect(saved?.lastDriveCursor, isNull);
+      },
+    );
   });
 }

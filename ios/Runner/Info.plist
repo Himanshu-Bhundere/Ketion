@@ -16,6 +16,8 @@
 	<string>Ketion accesses your media library to attach audio files to your notes.</string>
 	<key>NSAlarmKitUsageDescription</key>
 	<string>Ketion uses alarms to alert you on time with prominent sound and snooze controls.</string>
+	<key>GIDClientID</key>
+	<string>407177357741-ur3b3roncp242ehaqbirgkomc98na7sh.apps.googleusercontent.com</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>fetch</string>
@@ -92,6 +94,14 @@
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>ketion</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>com.googleusercontent.apps.407177357741-ur3b3roncp242ehaqbirgkomc98na7sh</string>
 			</array>
 		</dict>
 	</array>

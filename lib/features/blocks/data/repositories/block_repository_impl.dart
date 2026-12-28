@@ -160,17 +160,16 @@ class BlockRepositoryImpl implements BlockRepository {
 
         final newVersion = expectedVersion + 1;
         final now = DateTime.now().toUtc();
+        final deletedBlock = existingRecord.toDomain().copyWith(
+              deleted: true,
+              version: newVersion,
+              updatedAt: now,
+            );
 
         final updatedRows = await (_db.update(_db.blocks)
               ..where((t) => t.id.equals(id))
               ..where((t) => t.version.equals(expectedVersion)))
-            .write(
-          BlocksCompanion(
-            version: Value(newVersion),
-            updatedAt: Value(now),
-            deleted: const Value(true),
-          ),
-        );
+            .write(deletedBlock.toCompanion());
 
         if (updatedRows == 0) {
           throw Exception(
@@ -184,12 +183,7 @@ class BlockRepositoryImpl implements BlockRepository {
             entityTable: 'blocks',
             entityId: id,
             operation: 'delete',
-            payload: jsonEncode({
-              'id': id,
-              'version': newVersion,
-              'updatedAt': now.toIso8601String(),
-              'deletedAt': now.toIso8601String(),
-            }),
+            payload: jsonEncode(deletedBlock.toJson()),
             batchId: null,
             version: newVersion,
             updatedAt: now,
@@ -343,19 +337,27 @@ class BlockRepositoryImpl implements BlockRepository {
           );
         }
 
+        final victimRecord = await (_db.select(_db.blocks)
+              ..where((t) => t.id.equals(deletedBlockId)))
+            .getSingleOrNull();
+        if (victimRecord == null || victimRecord.version != victimExpectedVersion) {
+          throw Exception(
+            'Concurrency conflict: expected version $victimExpectedVersion for block $deletedBlockId',
+          );
+        }
+
         final victimNewVersion = victimExpectedVersion + 1;
         final now = DateTime.now().toUtc();
+        final deletedVictimBlock = victimRecord.toDomain().copyWith(
+              deleted: true,
+              version: victimNewVersion,
+              updatedAt: now,
+            );
 
         final victimUpdatedRows = await (_db.update(_db.blocks)
               ..where((t) => t.id.equals(deletedBlockId))
               ..where((t) => t.version.equals(victimExpectedVersion)))
-            .write(
-          BlocksCompanion(
-            version: Value(victimNewVersion),
-            updatedAt: Value(now),
-            deleted: const Value(true),
-          ),
-        );
+            .write(deletedVictimBlock.toCompanion());
 
         if (victimUpdatedRows == 0) {
           throw Exception(
@@ -385,12 +387,7 @@ class BlockRepositoryImpl implements BlockRepository {
             entityTable: 'blocks',
             entityId: deletedBlockId,
             operation: 'delete',
-            payload: jsonEncode({
-              'id': deletedBlockId,
-              'version': victimNewVersion,
-              'updatedAt': now.toIso8601String(),
-              'deletedAt': now.toIso8601String(),
-            }),
+            payload: jsonEncode(deletedVictimBlock.toJson()),
             batchId: batchId,
             version: victimNewVersion,
             updatedAt: now,
@@ -428,18 +425,18 @@ class BlockRepositoryImpl implements BlockRepository {
 
         final newVersion = existingRecord.version + 1;
         final now = DateTime.now().toUtc();
+        final restoredBlock = existingRecord.toDomain().copyWith(
+              data: data,
+              parentBlockId: parentBlockId,
+              position: position,
+              version: newVersion,
+              updatedAt: now,
+              deleted: false,
+            );
 
         final updatedRows =
-            await (_db.update(_db.blocks)..where((t) => t.id.equals(id))).write(
-          BlocksCompanion(
-            data: Value(data),
-            parentBlockId: Value(parentBlockId),
-            position: Value(position),
-            version: Value(newVersion),
-            updatedAt: Value(now),
-            deleted: const Value(false),
-          ),
-        );
+            await (_db.update(_db.blocks)..where((t) => t.id.equals(id)))
+                .write(restoredBlock.toCompanion());
 
         if (updatedRows == 0) {
           throw Exception('Failed to update block for restore');
@@ -451,15 +448,7 @@ class BlockRepositoryImpl implements BlockRepository {
             entityTable: 'blocks',
             entityId: id,
             operation: 'update',
-            payload: jsonEncode({
-              'id': id,
-              'data': data,
-              'parentBlockId': parentBlockId,
-              'position': position,
-              'version': newVersion,
-              'updatedAt': now.toIso8601String(),
-              'deletedAt': null,
-            }),
+            payload: jsonEncode(restoredBlock.toJson()),
             batchId: null,
             version: newVersion,
             updatedAt: now,

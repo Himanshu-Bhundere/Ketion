@@ -16,6 +16,14 @@
 	<string>Ketion accesses your media library to attach audio files to your notes.</string>
 	<key>NSAlarmKitUsageDescription</key>
 	<string>Ketion uses alarms to alert you on time with prominent sound and snooze controls.</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>fetch</string>
+	</array>
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>ketion.sync.periodic</string>
+	</array>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>

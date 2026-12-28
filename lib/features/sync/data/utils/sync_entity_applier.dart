@@ -26,8 +26,9 @@ class SyncEntityApplier {
   Future<void> applyResolvedEntity(
     String table,
     String entityId,
-    Map<String, dynamic> payload,
-  ) async {
+    Map<String, dynamic> payload, {
+    String? operation,
+  }) async {
     switch (table) {
       case 'pages':
         final page = domain_page.Page.fromJson(payload);
@@ -48,20 +49,69 @@ class SyncEntityApplier {
         }
         break;
       case 'blocks':
+        if (!payload.containsKey('pageId') &&
+            (operation == 'delete' || operation == 'update')) {
+          // Compatibility for legacy partial block delete/restore payloads
+          final existing = await (_db.select(_db.blocks)
+                ..where((tbl) => tbl.id.equals(entityId)))
+              .getSingleOrNull();
+          if (existing == null) return;
+          final version = payload['version'] as int? ?? existing.version;
+          final updatedAtStr = payload['updatedAt'] as String?;
+          final updatedAt = updatedAtStr != null
+              ? DateTime.parse(updatedAtStr).toUtc()
+              : existing.updatedAt;
+          if (operation == 'delete') {
+            await (_db.update(_db.blocks)
+                  ..where((tbl) => tbl.id.equals(entityId)))
+                .write(
+              BlocksCompanion(
+                deleted: const Value(true),
+                version: Value(version),
+                updatedAt: Value(updatedAt),
+              ),
+            );
+          } else {
+            await (_db.update(_db.blocks)
+                  ..where((tbl) => tbl.id.equals(entityId)))
+                .write(
+              BlocksCompanion(
+                data: payload['data'] is String
+                    ? Value(payload['data'] as String)
+                    : const Value.absent(),
+                parentBlockId: payload.containsKey('parentBlockId')
+                    ? Value(payload['parentBlockId'] as String?)
+                    : const Value.absent(),
+                position: payload['position'] is num
+                    ? Value((payload['position'] as num).toDouble())
+                    : const Value.absent(),
+                deleted: const Value(false),
+                version: Value(version),
+                updatedAt: Value(updatedAt),
+              ),
+            );
+          }
+          break;
+        }
         final block = domain_block.Block.fromJson(payload);
         await _db.into(_db.blocks).insertOnConflictUpdate(block.toCompanion());
         break;
       case 'attachments':
+        final normalized = Map<String, dynamic>.from(payload);
         final existing = await (_db.select(_db.attachments)
               ..where((tbl) => tbl.id.equals(entityId)))
             .getSingleOrNull();
         if (existing != null) {
-          payload['localPath'] = existing.localPath;
-          payload['thumbnailPath'] = existing.thumbnailPath;
-          payload['uploadStatus'] = existing.uploadStatus;
-          payload['isPinnedOffline'] = existing.isPinnedOffline;
+          normalized['localPath'] = existing.localPath;
+          normalized['thumbnailPath'] = existing.thumbnailPath;
+          normalized['uploadStatus'] = existing.uploadStatus;
+          normalized['isPinnedOffline'] = existing.isPinnedOffline;
+        } else if (normalized['driveFileId'] != null) {
+          // Remote attachment already uploaded to Drive; mark uploaded so
+          // this device downloads it instead of attempting to re-upload.
+          normalized['uploadStatus'] = 'Uploaded';
         }
-        final attachment = domain_attachment.Attachment.fromJson(payload);
+        final attachment = domain_attachment.Attachment.fromJson(normalized);
         await _db
             .into(_db.attachments)
             .insertOnConflictUpdate(attachment.toCompanion());
@@ -82,8 +132,57 @@ class SyncEntityApplier {
             .into(_db.reminders)
             .insertOnConflictUpdate(ReminderMapper.toDbCompanion(reminder));
         break;
+      case 'page_collections':
+        final parts = entityId.split(':');
+        final pageId = payload['pageId'] as String? ??
+            (parts.isNotEmpty ? parts[0] : null);
+        final collectionId = payload['collectionId'] as String? ??
+            (parts.length > 1 ? parts[1] : null);
+        if (pageId == null || collectionId == null) break;
+
+        if (operation == 'delete' || payload['deleted'] == true) {
+          await (_db.delete(_db.pageCollections)
+                ..where(
+                  (tbl) =>
+                      tbl.pageId.equals(pageId) &
+                      tbl.collectionId.equals(collectionId),
+                ))
+              .go();
+        } else {
+          await _db.into(_db.pageCollections).insert(
+                PageCollectionsCompanion.insert(
+                  pageId: pageId,
+                  collectionId: collectionId,
+                ),
+                mode: InsertMode.insertOrIgnore,
+              );
+        }
+        break;
+      case 'page_tags':
+        final parts = entityId.split(':');
+        final pageId = payload['pageId'] as String? ??
+            (parts.isNotEmpty ? parts[0] : null);
+        final tagId = payload['tagId'] as String? ??
+            (parts.length > 1 ? parts[1] : null);
+        if (pageId == null || tagId == null) break;
+
+        if (operation == 'delete' || payload['deleted'] == true) {
+          await (_db.delete(_db.pageTags)
+                ..where(
+                  (tbl) => tbl.pageId.equals(pageId) & tbl.tagId.equals(tagId),
+                ))
+              .go();
+        } else {
+          await _db.into(_db.pageTags).insert(
+                PageTagsCompanion.insert(
+                  pageId: pageId,
+                  tagId: tagId,
+                ),
+                mode: InsertMode.insertOrIgnore,
+              );
+        }
+        break;
       default:
-        // Other tables could be added here (e.g. widgets)
         break;
     }
   }

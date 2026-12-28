@@ -20,6 +20,10 @@ final GoRouter appRouter = GoRouter(
   initialLocation: Routes.home,
   redirect: (context, state) {
     final uriStr = state.uri.toString();
+    if (state.uri.scheme.startsWith('com.googleusercontent.apps.') ||
+        uriStr.startsWith('com.googleusercontent.apps.')) {
+      return '${Routes.settings}/sync';
+    }
     if (state.uri.scheme == 'file' ||
         uriStr.startsWith('file:') ||
         state.uri.scheme == 'ketion' ||

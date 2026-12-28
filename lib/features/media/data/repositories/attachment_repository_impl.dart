@@ -44,7 +44,7 @@ class AttachmentRepositoryImpl implements AttachmentRepository {
         (originalFileSize > 0 ? originalFileSize : fileSize);
 
     final id = _uuid.v4();
-    final now = DateTime.now();
+    final now = DateTime.now().toUtc();
 
     final attachment = Attachment(
       id: id,
@@ -93,7 +93,9 @@ class AttachmentRepositoryImpl implements AttachmentRepository {
           entityId: id,
           operation: 'create',
           payload: jsonEncode(attachment.toJson()),
-          createdAt: DateTime.now().toUtc(),
+          version: attachment.version,
+          updatedAt: now,
+          createdAt: now,
         ),
       );
     });
@@ -132,6 +134,7 @@ class AttachmentRepositoryImpl implements AttachmentRepository {
       if (attachment == null) return;
 
       final newVersion = attachment.version + 1;
+      final now = DateTime.now().toUtc();
 
       // Soft delete in database
       final updatedRows = await (_db.update(_db.attachments)
@@ -140,7 +143,7 @@ class AttachmentRepositoryImpl implements AttachmentRepository {
         AttachmentsCompanion(
           deleted: const Value(true),
           version: Value(newVersion),
-          updatedAt: Value(DateTime.now()),
+          updatedAt: Value(now),
         ),
       );
 
@@ -150,17 +153,19 @@ class AttachmentRepositoryImpl implements AttachmentRepository {
             id: const Uuid().v7(),
             entityTable: 'attachments',
             entityId: id,
-            operation: 'update',
+            operation: 'delete',
             payload: jsonEncode(
               attachment
                   .copyWith(
                     deleted: true,
                     version: newVersion,
-                    updatedAt: DateTime.now(),
+                    updatedAt: now,
                   )
                   .toJson(),
             ),
-            createdAt: DateTime.now().toUtc(),
+            version: newVersion,
+            updatedAt: now,
+            createdAt: now,
           ),
         );
       }
@@ -206,9 +211,10 @@ class AttachmentRepositoryImpl implements AttachmentRepository {
     String? localPath,
   }) async {
     await _db.transaction(() async {
+      final now = DateTime.now().toUtc();
       final companion = AttachmentsCompanion(
         uploadStatus: Value(uploadStatus),
-        updatedAt: Value(DateTime.now()),
+        updatedAt: Value(now),
         driveFileId:
             driveFileId != null ? Value(driveFileId) : const Value.absent(),
         localPath: localPath != null ? Value(localPath) : const Value.absent(),
@@ -225,7 +231,10 @@ class AttachmentRepositoryImpl implements AttachmentRepository {
           final newVersion = attachment.version + 1;
           await (_db.update(_db.attachments)..where((t) => t.id.equals(id)))
               .write(
-            AttachmentsCompanion(version: Value(newVersion)),
+            AttachmentsCompanion(
+              version: Value(newVersion),
+              updatedAt: Value(now),
+            ),
           );
 
           await _syncQueue.enqueueOrCoalesce(
@@ -234,9 +243,18 @@ class AttachmentRepositoryImpl implements AttachmentRepository {
               entityTable: 'attachments',
               entityId: id,
               operation: 'update',
-              payload:
-                  jsonEncode(attachment.copyWith(version: newVersion).toJson()),
-              createdAt: DateTime.now().toUtc(),
+              payload: jsonEncode(
+                attachment
+                    .copyWith(
+                      driveFileId: driveFileId,
+                      version: newVersion,
+                      updatedAt: now,
+                    )
+                    .toJson(),
+              ),
+              version: newVersion,
+              updatedAt: now,
+              createdAt: now,
             ),
           );
         }
@@ -250,9 +268,11 @@ class AttachmentRepositoryImpl implements AttachmentRepository {
           ..where(
             (t) =>
                 t.deleted.equals(false) &
+                t.localPath.isNotNull() &
                 (t.uploadStatus.equals(AttachmentUploadStatus.pending.value) |
                     t.uploadStatus.equals(AttachmentUploadStatus.failed.value) |
-                    t.uploadStatus.equals(AttachmentUploadStatus.uploading.value)),
+                    t.uploadStatus
+                        .equals(AttachmentUploadStatus.uploading.value)),
           ))
         .get();
     return rows.map(_mapRowToEntity).toList();

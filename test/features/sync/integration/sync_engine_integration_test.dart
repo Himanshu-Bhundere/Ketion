@@ -7,6 +7,7 @@ import 'package:ketion/features/auth/domain/services/auth_service.dart';
 import 'package:ketion/features/sync/domain/providers/sync_provider.dart';
 import 'package:ketion/features/sync/domain/repositories/sync_queue_repository.dart';
 import 'package:ketion/features/sync/domain/repositories/sync_state_repository.dart';
+import 'package:ketion/features/sync/domain/entities/sync_queue_item.dart';
 import 'package:ketion/features/sync/domain/entities/sync_state_entity.dart';
 import 'package:ketion/features/sync/data/repositories/sync_engine_repository_impl.dart';
 import 'package:ketion/features/sync/data/repositories/sync_queue_repository_impl.dart';
@@ -18,16 +19,31 @@ import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 
 class FakeAuthService implements AuthService {
+  int getAccessTokenCalls = 0;
+  int forceRefreshCalls = 0;
+
   @override
   Future<Result<String>> signIn(List<String> scopes) async =>
       const Success('mock_token');
   @override
-  Future<Result<String>> getAccessToken(List<String> scopes) async =>
-      const Success('mock_token');
+  Future<Result<String>> getAccessToken(
+    List<String> scopes, {
+    bool forceRefresh = false,
+  }) async {
+    getAccessTokenCalls++;
+    if (forceRefresh) {
+      forceRefreshCalls++;
+      return const Success('refreshed_token');
+    }
+    return const Success('mock_token');
+  }
+
   @override
   Future<Result<void>> signOut() async => const Success(null);
   @override
   Future<bool> isSignedIn() async => true;
+  @override
+  Future<String?> getAccountEmail() async => 'user@example.com';
 }
 
 class FakeSettingsRepository implements SettingsRepository {
@@ -75,21 +91,43 @@ class FakeSyncStateRepository implements SyncStateRepository {
 class FakeSyncProvider implements SyncProvider {
   String? returnToken;
   List<Map<String, dynamic>> returnChanges = [];
+  List<Map<String, dynamic>> historicalChanges = [];
+  bool useSeparateHistorical = false;
+  bool failFirstInitWith401 = false;
   bool crashOnListChanges = false;
   bool crashOnPushBatch = false;
   int pushBatchCallCount = 0;
+  int initCallCount = 0;
+  final List<String> uploadedBatchIds = [];
 
   @override
   String get providerId => 'fake_provider';
 
   @override
-  Future<Result<void>> initialize(String accessToken) async =>
-      const Success(null);
+  Future<Result<void>> initialize(String accessToken) async {
+    initCallCount++;
+    if (failFirstInitWith401 && initCallCount == 1) {
+      return const Error(
+        SyncFailure('Unauthorized', isAuthError: true, statusCode: 401),
+      );
+    }
+    return const Success(null);
+  }
 
   @override
   Future<Result<SyncDownloadResult>> downloadChanges(String? cursor) async {
     if (crashOnListChanges) {
       throw Exception('Simulated crash during listChanges');
+    }
+
+    if (useSeparateHistorical) {
+      return Success(
+        SyncDownloadResult(
+          changes: returnChanges,
+          nextCursor: cursor ?? 'start_page_token',
+          hasMore: false,
+        ),
+      );
     }
 
     if (cursor == 'next_cursor') {
@@ -120,6 +158,15 @@ class FakeSyncProvider implements SyncProvider {
   Future<Result<SyncDownloadResult>> downloadHistoricalBatches(
     String? cursor,
   ) async {
+    if (useSeparateHistorical) {
+      return Success(
+        SyncDownloadResult(
+          changes: historicalChanges,
+          nextCursor: null,
+          hasMore: false,
+        ),
+      );
+    }
     return downloadChanges(cursor);
   }
 
@@ -129,6 +176,7 @@ class FakeSyncProvider implements SyncProvider {
     Map<String, dynamic> payload,
   ) async {
     pushBatchCallCount++;
+    uploadedBatchIds.add(batchId);
     if (crashOnPushBatch) {
       throw Exception('Simulated crash during uploadChanges');
     }
@@ -169,16 +217,18 @@ void main() {
   late SyncQueueRepository syncQueue;
   late FakeSyncStateRepository syncStateRepo;
   late FakeSyncProvider syncProvider;
+  late FakeAuthService authService;
 
   setUp(() {
     database = AppDatabase.forTesting(NativeDatabase.memory());
     syncQueue = SyncQueueRepositoryImpl(database);
     syncStateRepo = FakeSyncStateRepository();
     syncProvider = FakeSyncProvider();
+    authService = FakeAuthService();
 
     syncEngine = SyncEngineRepositoryImpl(
       db: database,
-      authService: FakeAuthService(),
+      authService: authService,
       syncProvider: syncProvider,
       stateRepository: syncStateRepo,
       queueRepository: syncQueue,
@@ -662,6 +712,200 @@ void main() {
 
       final result = await syncEngine.syncNow();
       expect(result.isError, isTrue);
+    });
+
+    test('Drains multiple upload batches (>50 items) in a single sync',
+        () async {
+      final now = DateTime.now().toUtc();
+      for (var i = 0; i < 65; i++) {
+        await syncQueue.enqueueOrCoalesce(
+          SyncQueueItem(
+            id: 'q-$i',
+            entityTable: 'pages',
+            entityId: 'p-$i',
+            operation: 'create',
+            payload:
+                '{"id":"p-$i","title":"Page $i","version":1,"createdAt":"${now.toIso8601String()}","updatedAt":"${now.toIso8601String()}"}',
+            createdAt: now.add(Duration(milliseconds: i)),
+          ),
+        );
+      }
+
+      final result = await syncEngine.syncNow();
+      expect(result.isSuccess, isTrue);
+      expect(syncProvider.pushBatchCallCount, 2);
+
+      final remaining = await database.select(database.syncQueue).get();
+      expect(remaining, isEmpty);
+
+      final processed = await database.select(database.processedBatches).get();
+      expect(
+        processed.map((e) => e.batchId).toSet(),
+        containsAll(syncProvider.uploadedBatchIds),
+      );
+    });
+
+    test(
+        'Orders batch dependencies (page before child blocks) and syncs junction tables',
+        () async {
+      final now = DateTime.now().toUtc().toIso8601String();
+      syncProvider.useSeparateHistorical = true;
+      syncProvider.historicalChanges = [
+        // Intentionally reversed order: junction -> child block -> parent block -> page
+        {
+          'batchId': 'batch-deps',
+          'deviceId': 'device-2',
+          'table': 'page_tags',
+          'id': 'page-dep:tag-dep',
+          'operation': 'create',
+          'version': 1,
+          'updatedAt': now,
+          'payload': {'pageId': 'page-dep', 'tagId': 'tag-dep'},
+        },
+        {
+          'batchId': 'batch-deps',
+          'deviceId': 'device-2',
+          'table': 'page_collections',
+          'id': 'page-dep:col-dep',
+          'operation': 'create',
+          'version': 1,
+          'updatedAt': now,
+          'payload': {'pageId': 'page-dep', 'collectionId': 'col-dep'},
+        },
+        {
+          'batchId': 'batch-deps',
+          'deviceId': 'device-2',
+          'table': 'blocks',
+          'id': 'block-child',
+          'operation': 'create',
+          'version': 1,
+          'updatedAt': now,
+          'payload': {
+            'id': 'block-child',
+            'pageId': 'page-dep',
+            'parentBlockId': 'block-parent',
+            'type': 'text',
+            'position': 1.0,
+            'data': '{"runtimeType":"text","spans":[]}',
+            'version': 1,
+            'createdAt': now,
+            'updatedAt': now,
+          },
+        },
+        {
+          'batchId': 'batch-deps',
+          'deviceId': 'device-2',
+          'table': 'blocks',
+          'id': 'block-parent',
+          'operation': 'create',
+          'version': 1,
+          'updatedAt': now,
+          'payload': {
+            'id': 'block-parent',
+            'pageId': 'page-dep',
+            'type': 'text',
+            'position': 0.0,
+            'data': '{"runtimeType":"text","spans":[]}',
+            'version': 1,
+            'createdAt': now,
+            'updatedAt': now,
+          },
+        },
+        {
+          'batchId': 'batch-deps',
+          'deviceId': 'device-2',
+          'table': 'tags',
+          'id': 'tag-dep',
+          'operation': 'create',
+          'version': 1,
+          'updatedAt': now,
+          'payload': {
+            'id': 'tag-dep',
+            'name': 'Dep Tag',
+            'version': 1,
+            'createdAt': now,
+            'updatedAt': now,
+          },
+        },
+        {
+          'batchId': 'batch-deps',
+          'deviceId': 'device-2',
+          'table': 'collections',
+          'id': 'col-dep',
+          'operation': 'create',
+          'version': 1,
+          'updatedAt': now,
+          'payload': {
+            'id': 'col-dep',
+            'name': 'Dep Col',
+            'version': 1,
+            'createdAt': now,
+            'updatedAt': now,
+          },
+        },
+        {
+          'batchId': 'batch-deps',
+          'deviceId': 'device-2',
+          'table': 'pages',
+          'id': 'page-dep',
+          'operation': 'create',
+          'version': 1,
+          'updatedAt': now,
+          'payload': {
+            'id': 'page-dep',
+            'title': 'Dep Page',
+            'version': 1,
+            'createdAt': now,
+            'updatedAt': now,
+          },
+        },
+      ];
+
+      final res = await syncEngine.syncNow();
+      expect(res.isSuccess, isTrue);
+      expect((await database.select(database.pageTags).get()).length, 1);
+      expect((await database.select(database.pageCollections).get()).length, 1);
+      expect((await database.select(database.blocks).get()).length, 2);
+
+      // Verify delete junction sync works cleanly
+      syncProvider.returnChanges = [
+        {
+          'batchId': 'batch-deps-del',
+          'deviceId': 'device-2',
+          'table': 'page_tags',
+          'id': 'page-dep:tag-dep',
+          'operation': 'delete',
+          'version': 2,
+          'updatedAt': now,
+          'payload': {'pageId': 'page-dep', 'tagId': 'tag-dep'},
+        },
+      ];
+      final delRes = await syncEngine.syncNow();
+      expect(delRes.isSuccess, isTrue);
+      expect(await database.select(database.pageTags).get(), isEmpty);
+    });
+
+    test('Bootstrap persists cursor even when delta changes are empty',
+        () async {
+      syncProvider.useSeparateHistorical = true;
+      syncProvider.historicalChanges = [];
+      syncProvider.returnChanges = [];
+
+      final res = await syncEngine.syncNow();
+      expect(res.isSuccess, isTrue);
+
+      final stateRes =
+          await syncStateRepo.getSyncState('device-1', 'fake_provider');
+      expect(stateRes.valueOrNull?.lastDriveCursor, 'start_page_token');
+    });
+
+    test('Refreshes token and retries once on HTTP 401 auth error', () async {
+      syncProvider.failFirstInitWith401 = true;
+
+      final res = await syncEngine.syncNow();
+      expect(res.isSuccess, isTrue);
+      expect(authService.forceRefreshCalls, 1);
+      expect(syncProvider.initCallCount, 2);
     });
   });
 }

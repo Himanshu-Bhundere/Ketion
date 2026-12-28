@@ -1,5 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:workmanager/workmanager.dart';
+import 'package:ketion/core/services/background_sync_scheduler_factory.dart';
 import '../../domain/models/app_settings_model.dart';
 import 'settings_providers.dart';
 import 'package:path_provider/path_provider.dart';
@@ -72,38 +72,51 @@ class SettingsNotifier extends AsyncNotifier<AppSettingsModel> {
     await ref.read(settingsRepositoryProvider).updateSettings(updated);
   }
 
+  Future<void> applySyncSchedule(
+    String frequency, {
+    required bool autoSync,
+  }) async {
+    final scheduler = getBackgroundSyncScheduler();
+    if (!autoSync || frequency == 'Manual') {
+      await scheduler.cancelSync();
+      return;
+    }
+
+    Duration syncDuration = const Duration(minutes: 15);
+    switch (frequency) {
+      case '30 minutes':
+        syncDuration = const Duration(minutes: 30);
+        break;
+      case '1 hour':
+        syncDuration = const Duration(hours: 1);
+        break;
+      case 'Daily':
+        syncDuration = const Duration(hours: 24);
+        break;
+      default:
+        syncDuration = const Duration(minutes: 15);
+    }
+
+    await scheduler.schedulePeriodicSync(frequency: syncDuration);
+  }
+
+  Future<void> updateAutoSync(bool enabled) async {
+    final current = state.value ?? await future;
+
+    final updated = current.copyWith(autoSync: enabled);
+    state = AsyncData(updated);
+    await ref.read(settingsRepositoryProvider).updateSettings(updated);
+    await applySyncSchedule(updated.syncFrequency, autoSync: enabled);
+  }
+
   Future<void> updateSyncFrequency(String frequency) async {
-    final current = state.value;
-    if (current == null) return;
+    final current = state.value ?? await future;
 
     final updated = current.copyWith(syncFrequency: frequency);
     state = AsyncData(updated);
     await ref.read(settingsRepositoryProvider).updateSettings(updated);
 
-    // Update Workmanager
-    await Workmanager().cancelAll();
-
-    if (frequency == 'Manual') return;
-
-    Duration syncDuration = const Duration(minutes: 15);
-    if (frequency == '30 minutes') {
-      syncDuration = const Duration(minutes: 30);
-    } else if (frequency == '1 hour') {
-      syncDuration = const Duration(hours: 1);
-    }
-
-    if (frequency == '15 minutes' ||
-        frequency == '30 minutes' ||
-        frequency == '1 hour') {
-      await Workmanager().registerPeriodicTask(
-        'syncTask',
-        'sync_now',
-        frequency: syncDuration,
-        constraints: Constraints(
-          networkType: NetworkType.connected,
-        ),
-      );
-    }
+    await applySyncSchedule(frequency, autoSync: updated.autoSync);
   }
 
   Future<void> clearCache() async {

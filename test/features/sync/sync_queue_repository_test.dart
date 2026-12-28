@@ -178,4 +178,102 @@ void main() {
     expect(claimed[0].batchId, isNotNull);
     expect(claimed[0].batchId, claimed[1].batchId); // Shared batchId
   });
+
+  test('Reclaiming stale processing batch preserves batchId as waiting',
+      () async {
+    final now = DateTime.now().toUtc();
+    final item = SyncQueueItem(
+      id: 'stale-1',
+      entityTable: 'pages',
+      entityId: 'p-stale',
+      operation: 'update',
+      batchId: 'existing-batch-1',
+      status: SyncQueueItemStatus.processing,
+      leaseUntil: now.subtract(const Duration(minutes: 10)),
+      createdAt: now.subtract(const Duration(minutes: 15)),
+    );
+    await repository.enqueue(item);
+
+    final reclaimedRes = await repository.claimNextBatch(
+      limit: 50,
+      leaseDuration: const Duration(minutes: 5),
+    );
+    final reclaimed = (reclaimedRes as Success<List<SyncQueueItem>>).value;
+    expect(reclaimed.length, 1);
+    expect(reclaimed.first.id, 'stale-1');
+    expect(reclaimed.first.batchId, 'existing-batch-1');
+    expect(reclaimed.first.attemptCount, 1);
+  });
+
+  test('Coalescing does not mutate a waiting item with an assigned batchId',
+      () async {
+    final now = DateTime.now().toUtc();
+    await repository.enqueue(
+      SyncQueueItem(
+        id: 'wait-1',
+        entityTable: 'pages',
+        entityId: 'p-wait',
+        operation: 'update',
+        payload: '{"version": 1}',
+        batchId: 'waiting-batch-1',
+        status: SyncQueueItemStatus.waiting,
+        createdAt: now,
+      ),
+    );
+
+    await repository.enqueueOrCoalesce(
+      SyncQueueItem(
+        id: 'new-2',
+        entityTable: 'pages',
+        entityId: 'p-wait',
+        operation: 'update',
+        payload: '{"version": 2}',
+        createdAt: now.add(const Duration(seconds: 1)),
+      ),
+    );
+
+    final rows = await db.select(db.syncQueue).get();
+    expect(rows.length, 2);
+    expect(
+      rows.firstWhere((r) => r.id == 'wait-1').payload,
+      '{"version": 1}',
+    );
+    expect(
+      rows.firstWhere((r) => r.id == 'new-2').batchId,
+      isNull,
+    );
+  });
+
+  test('Pre-grouped pending batch (splitBlock/mergeBlocks) is claimed atomically',
+      () async {
+    final now = DateTime.now().toUtc();
+    await repository.enqueueOrCoalesce(
+      SyncQueueItem(
+        id: 'split-1',
+        entityTable: 'blocks',
+        entityId: 'b1',
+        operation: 'update',
+        batchId: 'split-batch-1',
+        createdAt: now,
+      ),
+    );
+    await repository.enqueueOrCoalesce(
+      SyncQueueItem(
+        id: 'split-2',
+        entityTable: 'blocks',
+        entityId: 'b2',
+        operation: 'create',
+        batchId: 'split-batch-1',
+        createdAt: now,
+      ),
+    );
+
+    final claimRes = await repository.claimNextBatch(
+      limit: 50,
+      leaseDuration: const Duration(minutes: 5),
+    );
+    final claimed = (claimRes as Success<List<SyncQueueItem>>).value;
+    expect(claimed.length, 2);
+    expect(claimed.map((e) => e.batchId).toSet(), {'split-batch-1'});
+  });
 }

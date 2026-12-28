@@ -26,9 +26,11 @@ class ConflictResolver {
       return ConflictResolution.keepLocal;
     }
 
-    if (remoteUpdatedAtUtc.isAfter(localUpdatedAtUtc)) {
+    final localUtc = localUpdatedAtUtc.toUtc();
+    final remoteUtc = remoteUpdatedAtUtc.toUtc();
+    if (remoteUtc.isAfter(localUtc)) {
       return ConflictResolution.applyRemote;
-    } else if (remoteUpdatedAtUtc.isBefore(localUpdatedAtUtc)) {
+    } else if (remoteUtc.isBefore(localUtc)) {
       return ConflictResolution.keepLocal;
     }
 
@@ -108,6 +110,11 @@ class ConflictResolver {
           localVersion = result.version;
         }
         break;
+      case 'page_collections':
+      case 'page_tags':
+        // Junction tables carry no local version/timestamp columns; apply
+        // remote batch updates deterministically in Drive batch order.
+        return ConflictResolution.applyRemote;
       default:
         throw Exception('SyncProtocolFailure: Unknown table $table');
     }

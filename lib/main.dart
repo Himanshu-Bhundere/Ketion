@@ -19,6 +19,8 @@ import 'package:ketion/features/assistive_ball/presentation/widgets/root_assisti
 import 'package:ketion/features/incoming_share/data/services/incoming_share_service.dart';
 import 'package:ketion/features/incoming_share/domain/models/incoming_share_item.dart';
 import 'package:ketion/features/incoming_share/presentation/providers/incoming_share_provider.dart';
+import 'package:ketion/features/auth/presentation/providers/auth_providers.dart';
+import 'package:ketion/features/sync/presentation/providers/sync_providers.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -334,6 +336,24 @@ class _KetionAppState extends ConsumerState<KetionApp>
     // Eagerly connect notification action dispatcher to Riverpod
     Future.microtask(() async {
       ref.read(notificationActionDispatcherProvider);
+
+      // Initialize sync scheduler for foreground timer, resume & connectivity sync
+      final syncScheduler = ref.read(syncSchedulerProvider);
+      try {
+        final isSignedIn = await ref.read(authServiceProvider).isSignedIn();
+        if (isSignedIn) {
+          final settings =
+              await ref.read(settingsRepositoryProvider).getSettings();
+          await ref.read(appSettingsProvider.notifier).applySyncSchedule(
+                settings.syncFrequency,
+                autoSync: settings.autoSync,
+              );
+          unawaited(syncScheduler.performImmediateSync());
+        }
+      } catch (error, stackTrace) {
+        debugPrint('Initial sync setup failed: $error');
+        debugPrintStack(stackTrace: stackTrace);
+      }
 
       await _consumePendingAlarmKitActions();
 

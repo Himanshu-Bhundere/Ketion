@@ -1,15 +1,30 @@
+import 'dart:io' show Platform;
 import 'package:workmanager/workmanager.dart';
 import 'background_sync_scheduler.dart';
 
 class NativeBackgroundSyncScheduler implements BackgroundSyncScheduler {
-  static const String _periodicSyncTask = 'ketion.sync.periodic';
+  static const String periodicSyncTask = 'ketion.sync.periodic';
+
+  bool get _isMobileSupported => Platform.isAndroid || Platform.isIOS;
 
   @override
-  Future<void> schedulePeriodicSync() async {
+  Future<void> schedulePeriodicSync({
+    Duration frequency = const Duration(hours: 1),
+  }) async {
+    if (!_isMobileSupported) {
+      // Windows/Linux desktop use in-app foreground/resume/connectivity sync.
+      return;
+    }
+
+    final effectiveFrequency =
+        frequency < const Duration(minutes: 15)
+            ? const Duration(minutes: 15)
+            : frequency;
+
     await Workmanager().registerPeriodicTask(
-      _periodicSyncTask,
-      _periodicSyncTask,
-      frequency: const Duration(hours: 1),
+      periodicSyncTask,
+      periodicSyncTask,
+      frequency: effectiveFrequency,
       constraints: Constraints(
         networkType: NetworkType.connected,
       ),
@@ -19,7 +34,8 @@ class NativeBackgroundSyncScheduler implements BackgroundSyncScheduler {
 
   @override
   Future<void> cancelSync() async {
-    await Workmanager().cancelByUniqueName(_periodicSyncTask);
+    if (!_isMobileSupported) return;
+    await Workmanager().cancelByUniqueName(periodicSyncTask);
   }
 }
 

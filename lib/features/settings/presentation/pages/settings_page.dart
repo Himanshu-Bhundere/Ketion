@@ -2,17 +2,39 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../providers/settings_providers.dart';
 import '../../domain/models/app_settings_model.dart';
-import '../../../sync/presentation/providers/sync_providers.dart';
+import '../widgets/sync_settings_section.dart';
 import 'package:go_router/go_router.dart';
 import '../../../assistive_ball/presentation/providers/assistive_ball_provider.dart';
 
-class SettingsPage extends ConsumerWidget {
+class SettingsPage extends ConsumerStatefulWidget {
   final bool scrollToSync;
 
   const SettingsPage({super.key, this.scrollToSync = false});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<SettingsPage> createState() => _SettingsPageState();
+}
+
+class _SettingsPageState extends ConsumerState<SettingsPage> {
+  final GlobalKey _syncSectionKey = GlobalKey();
+  bool _didScrollToSync = false;
+
+  void _maybeScrollToSync() {
+    if (!widget.scrollToSync || _didScrollToSync) return;
+    _didScrollToSync = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final ctx = _syncSectionKey.currentContext;
+      if (ctx != null && ctx.mounted) {
+        Scrollable.ensureVisible(
+          ctx,
+          duration: const Duration(milliseconds: 300),
+        );
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final ballState = ref.watch(assistiveBallProvider);
     return Scaffold(
       appBar: AppBar(
@@ -24,6 +46,7 @@ class SettingsPage extends ConsumerWidget {
       ),
       body: ref.watch(appSettingsProvider).when(
             data: (settings) {
+              _maybeScrollToSync();
               return ListView(
                 children: [
                   const Padding(
@@ -286,68 +309,9 @@ class SettingsPage extends ConsumerWidget {
                     },
                   ),
                   const Divider(),
-                  const Padding(
-                    padding: EdgeInsets.all(16.0),
-                    child: Text(
-                      'Google Drive Sync',
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.grey,
-                      ),
-                    ),
-                  ),
-                  ListTile(
-                    leading: const Icon(Icons.timer),
-                    title: const Text('Sync Frequency'),
-                    trailing: DropdownButton<String>(
-                      value: settings.syncFrequency,
-                      onChanged: (String? newValue) {
-                        if (newValue != null) {
-                          ref
-                              .read(appSettingsProvider.notifier)
-                              .updateSyncFrequency(newValue);
-                        }
-                      },
-                      items: <String>[
-                        'Manual',
-                        '15 minutes',
-                        '30 minutes',
-                        '1 hour',
-                        'Daily',
-                      ].map<DropdownMenuItem<String>>((String value) {
-                        return DropdownMenuItem<String>(
-                          value: value,
-                          child: Text(value),
-                        );
-                      }).toList(),
-                    ),
-                  ),
-                  ListTile(
-                    leading: const Icon(Icons.sync),
-                    title: const Text('Sync Now'),
-                    subtitle: const Text('Manually trigger Google Drive sync'),
-                    onTap: () async {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('Syncing...')),
-                      );
-                      try {
-                        await ref.read(syncNowUseCaseProvider)();
-                        if (context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text('Sync completed successfully'),
-                            ),
-                          );
-                        }
-                      } catch (e) {
-                        if (context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(content: Text('Sync failed: $e')),
-                          );
-                        }
-                      }
-                    },
+                  SyncSettingsSection(
+                    key: _syncSectionKey,
+                    settings: settings,
                   ),
                 ],
               );

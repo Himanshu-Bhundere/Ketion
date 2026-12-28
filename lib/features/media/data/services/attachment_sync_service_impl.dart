@@ -21,6 +21,7 @@ class AttachmentSyncServiceImpl implements AttachmentSyncService {
   final Map<String, void Function(double progress)> _progressListeners = {};
   final void Function(String id, double? progress)? _onProgressChanged;
   final void Function(String id)? _onStatusChanged;
+  bool lastSyncUploadedAny = false;
 
   AttachmentSyncServiceImpl(
     this._repository,
@@ -81,6 +82,7 @@ class AttachmentSyncServiceImpl implements AttachmentSyncService {
 
       await result.fold(
         (driveFileId) async {
+          lastSyncUploadedAny = true;
           await _repository.updateAttachmentSyncStatus(
             id,
             AttachmentUploadStatus.uploaded.value,
@@ -112,6 +114,40 @@ class AttachmentSyncServiceImpl implements AttachmentSyncService {
     }
   }
 
+  String _extensionForMimeType(String mimeType) {
+    final normalized = mimeType.toLowerCase().split(';').first.trim();
+    switch (normalized) {
+      case 'image/jpeg':
+      case 'image/jpg':
+        return 'jpg';
+      case 'image/png':
+        return 'png';
+      case 'image/webp':
+        return 'webp';
+      case 'image/gif':
+        return 'gif';
+      case 'video/mp4':
+        return 'mp4';
+      case 'video/quicktime':
+        return 'mov';
+      case 'audio/mpeg':
+        return 'mp3';
+      case 'audio/mp4':
+      case 'audio/x-m4a':
+        return 'm4a';
+      case 'audio/wav':
+        return 'wav';
+      case 'application/pdf':
+        return 'pdf';
+      case 'text/plain':
+        return 'txt';
+      case 'text/markdown':
+        return 'md';
+      default:
+        return '';
+    }
+  }
+
   @override
   Future<void> downloadAttachment(Attachment attachment) async {
     if (attachment.driveFileId == null) return;
@@ -122,9 +158,13 @@ class AttachmentSyncServiceImpl implements AttachmentSyncService {
       );
     }
 
+    final ext = _extensionForMimeType(attachment.mimeType);
+    final fileName =
+        ext.isNotEmpty ? '${attachment.id}_download.$ext' : '${attachment.id}_download';
+
     // We need a temp directory
     final tempDir = io.Directory.systemTemp;
-    final tempFile = io.File('${tempDir.path}/${attachment.id}_download');
+    final tempFile = io.File('${tempDir.path}/$fileName');
 
     final result = await _syncProvider.downloadAttachment(
       attachment.driveFileId!,
@@ -134,15 +174,16 @@ class AttachmentSyncServiceImpl implements AttachmentSyncService {
     await result.fold(
       (_) async {
         final platformFile = PlatformFile(
-          name: '${attachment.id}_download',
+          name: fileName,
           size: await tempFile.length(),
           path: tempFile.path,
         );
 
-        // Save the downloaded file to managed storage
+        // Save exact downloaded bytes without re-compression so SHA-256 matches.
         final saveResult = await _storageService.saveAttachment(
           platformFile,
           generateThumbnail: attachment.mimeType.startsWith('image/'),
+          compressImage: false,
         );
         final localPath = saveResult.$1;
         final downloadedHash = saveResult.$3;
@@ -161,6 +202,7 @@ class AttachmentSyncServiceImpl implements AttachmentSyncService {
             attachment.id,
             AttachmentUploadStatus.failed.value,
           );
+          _onStatusChanged?.call(attachment.id);
           return;
         }
 
@@ -175,6 +217,7 @@ class AttachmentSyncServiceImpl implements AttachmentSyncService {
           AttachmentUploadStatus.uploaded.value,
           localPath: localPath,
         );
+        _onStatusChanged?.call(attachment.id);
       },
       (failure) async {
         // Handle error
@@ -185,6 +228,7 @@ class AttachmentSyncServiceImpl implements AttachmentSyncService {
         if (await tempFile.exists()) {
           await tempFile.delete();
         }
+        _onStatusChanged?.call(attachment.id);
       },
     );
   }
@@ -196,6 +240,7 @@ class AttachmentSyncServiceImpl implements AttachmentSyncService {
 
   @override
   Future<void> syncPendingAttachments() async {
+    lastSyncUploadedAny = false;
     final pendingUploads = await _repository.getPendingUploads();
     for (final attachment in pendingUploads) {
       try {

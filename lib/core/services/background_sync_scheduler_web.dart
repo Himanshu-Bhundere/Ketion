@@ -2,9 +2,10 @@ import 'background_sync_scheduler.dart';
 
 class WebBackgroundSyncScheduler implements BackgroundSyncScheduler {
   @override
-  Future<void> schedulePeriodicSync() async {
+  Future<void> schedulePeriodicSync({
+    Duration frequency = const Duration(hours: 1),
+  }) async {
     // Workmanager is not supported on web.
-    // In Web, background sync is handled by Service Workers or visibility events.
   }
 
   @override

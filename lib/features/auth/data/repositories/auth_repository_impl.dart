@@ -11,11 +11,26 @@ class AuthRepositoryImpl implements AuthRepository {
 
   @override
   Future<Result<void>> saveAccessToken(String token) async {
+    return saveTokens(accessToken: token);
+  }
+
+  @override
+  Future<Result<void>> saveTokens({
+    required String accessToken,
+    String? refreshToken,
+    DateTime? expiryUtc,
+    String? accountEmail,
+  }) async {
     try {
-      await _tokenStorage.saveTokens(accessToken: token);
-      return const Success(null);
+      final result = await _tokenStorage.saveTokens(
+        accessToken: accessToken,
+        refreshToken: refreshToken,
+        expiry: expiryUtc,
+        accountEmail: accountEmail,
+      );
+      return result;
     } catch (e) {
-      return Error(UnknownFailure('Failed to save access token: $e'));
+      return Error(UnknownFailure('Failed to save tokens: $e'));
     }
   }
 
@@ -26,6 +41,26 @@ class AuthRepositoryImpl implements AuthRepository {
       return Success(tokenResult.valueOrNull);
     } catch (e) {
       return Error(UnknownFailure('Failed to get access token: $e'));
+    }
+  }
+
+  @override
+  Future<Result<StoredAuthTokens>> getStoredTokens() async {
+    try {
+      final access = await _tokenStorage.getAccessToken();
+      final refresh = await _tokenStorage.getRefreshToken();
+      final expiry = await _tokenStorage.getTokenExpiry();
+      final email = await _tokenStorage.getAccountEmail();
+      return Success(
+        StoredAuthTokens(
+          accessToken: access.valueOrNull,
+          refreshToken: refresh.valueOrNull,
+          expiryUtc: expiry.valueOrNull,
+          accountEmail: email.valueOrNull,
+        ),
+      );
+    } catch (e) {
+      return Error(UnknownFailure('Failed to read stored tokens: $e'));
     }
   }
 

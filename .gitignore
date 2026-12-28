@@ -56,3 +56,9 @@ Issues/MP3_issue_note_display_assistive_ball.png
 Issues/Saving_issue_of_note.png
 Issues/Selected_Playback_speed_not_visible.png
 Issues/Table_heading_shouldbe_bold.png
+
+# OAuth & Android signing secrets (never commit)
+ketion_secrets.json
+client_secret*.json
+*.jks
+*.keystore

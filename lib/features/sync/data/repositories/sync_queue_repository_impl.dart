@@ -27,6 +27,8 @@ class SyncQueueRepositoryImpl implements SyncQueueRepository {
   @override
   Future<Result<void>> enqueueOrCoalesce(SyncQueueItem item) async {
     try {
+      // findPendingItem only matches unbatched pending items (status == pending
+      // and batchId == null), so waiting/processing batches remain immutable.
       final existingResult =
           await findPendingItem(item.entityTable, item.entityId);
       final existing = (existingResult is Success<SyncQueueItem?>)
@@ -43,7 +45,7 @@ class SyncQueueRepositoryImpl implements SyncQueueRepository {
         } else if (op == 'create' && item.operation == 'update') {
           op = 'create';
         } else {
-          op = item.operation; // If item is delete, it becomes delete.
+          op = item.operation;
         }
 
         final statement = _db.update(_db.syncQueue)
@@ -52,6 +54,8 @@ class SyncQueueRepositoryImpl implements SyncQueueRepository {
           SyncQueueCompanion(
             operation: Value(op),
             payload: Value(item.payload),
+            batchId:
+                item.batchId != null ? Value(item.batchId) : const Value.absent(),
             status: Value(SyncQueueItemStatus.pending.name),
             attemptCount: const Value(0),
             nextRetryAt: const Value(null),
@@ -78,21 +82,39 @@ class SyncQueueRepositoryImpl implements SyncQueueRepository {
         final now = DateTime.now().toUtc();
         final leaseUntil = now.add(leaseDuration);
 
-        // Reclaim stale processing items atomically
-        final reclaimStatement = _db.update(_db.syncQueue)
+        // Reclaim stale processing items while preserving batch membership
+        // so previously assigned batches are retried idempotently.
+        final reclaimBatched = _db.update(_db.syncQueue)
           ..where(
             (tbl) =>
                 tbl.status.equals(SyncQueueItemStatus.processing.name) &
+                tbl.batchId.isNotNull() &
                 tbl.leaseUntil.isSmallerThanValue(now),
           );
-        await reclaimStatement.write(
+        await reclaimBatched.write(
           SyncQueueCompanion(
-            status: Value(SyncQueueItemStatus.pending.name),
-            leaseUntil: const Value.absent(),
+            status: Value(SyncQueueItemStatus.waiting.name),
+            leaseUntil: const Value(null),
+            nextRetryAt: const Value(null),
           ),
         );
 
-        // Try to find an existing batch that is waiting to be retried
+        final reclaimUnbatched = _db.update(_db.syncQueue)
+          ..where(
+            (tbl) =>
+                tbl.status.equals(SyncQueueItemStatus.processing.name) &
+                tbl.batchId.isNull() &
+                tbl.leaseUntil.isSmallerThanValue(now),
+          );
+        await reclaimUnbatched.write(
+          SyncQueueCompanion(
+            status: Value(SyncQueueItemStatus.pending.name),
+            leaseUntil: const Value(null),
+            nextRetryAt: const Value(null),
+          ),
+        );
+
+        // 1. Retry an existing waiting batch whose backoff has elapsed
         final waitingQuery = _db.select(_db.syncQueue)
           ..where(
             (tbl) =>
@@ -114,17 +136,26 @@ class SyncQueueRepositoryImpl implements SyncQueueRepository {
 
         if (firstWaiting != null) {
           targetBatchId = firstWaiting.batchId!;
-          // Select all items belonging to this existing batch
           final batchQuery = _db.select(_db.syncQueue)
-            ..where((tbl) => tbl.batchId.equals(targetBatchId));
+            ..where(
+              (tbl) =>
+                  tbl.batchId.equals(targetBatchId) &
+                  tbl.status.equals(SyncQueueItemStatus.waiting.name),
+            )
+            ..orderBy([
+              (tbl) => OrderingTerm(
+                    expression: tbl.createdAt,
+                    mode: OrderingMode.asc,
+                  ),
+            ]);
           items = await batchQuery.get();
         } else {
-          // No existing waiting batch, form a new one from pending items
-          final pendingQuery = _db.select(_db.syncQueue)
+          // 2. Claim a pre-grouped atomic pending batch (e.g. splitBlock/mergeBlocks)
+          final preGroupedQuery = _db.select(_db.syncQueue)
             ..where(
               (tbl) =>
                   tbl.status.equals(SyncQueueItemStatus.pending.name) &
-                  tbl.batchId.isNull() &
+                  tbl.batchId.isNotNull() &
                   (tbl.nextRetryAt.isNull() |
                       tbl.nextRetryAt.isSmallerOrEqualValue(now)),
             )
@@ -134,10 +165,45 @@ class SyncQueueRepositoryImpl implements SyncQueueRepository {
                     mode: OrderingMode.asc,
                   ),
             ])
-            ..limit(limit);
+            ..limit(1);
 
-          items = await pendingQuery.get();
-          targetBatchId = const Uuid().v7();
+          final firstPreGrouped = await preGroupedQuery.getSingleOrNull();
+          if (firstPreGrouped != null) {
+            targetBatchId = firstPreGrouped.batchId!;
+            final batchQuery = _db.select(_db.syncQueue)
+              ..where(
+                (tbl) =>
+                    tbl.batchId.equals(targetBatchId) &
+                    tbl.status.equals(SyncQueueItemStatus.pending.name),
+              )
+              ..orderBy([
+                (tbl) => OrderingTerm(
+                      expression: tbl.createdAt,
+                      mode: OrderingMode.asc,
+                    ),
+              ]);
+            items = await batchQuery.get();
+          } else {
+            // 3. Form a new batch from unbatched pending items
+            final pendingQuery = _db.select(_db.syncQueue)
+              ..where(
+                (tbl) =>
+                    tbl.status.equals(SyncQueueItemStatus.pending.name) &
+                    tbl.batchId.isNull() &
+                    (tbl.nextRetryAt.isNull() |
+                        tbl.nextRetryAt.isSmallerOrEqualValue(now)),
+              )
+              ..orderBy([
+                (tbl) => OrderingTerm(
+                      expression: tbl.createdAt,
+                      mode: OrderingMode.asc,
+                    ),
+              ])
+              ..limit(limit);
+
+            items = await pendingQuery.get();
+            targetBatchId = const Uuid().v7();
+          }
         }
 
         if (items.isEmpty) {
@@ -153,12 +219,17 @@ class SyncQueueRepositoryImpl implements SyncQueueRepository {
             status: const Variable('processing'),
             batchId: Variable(targetBatchId),
             attemptCount: _db.syncQueue.attemptCount + const Constant(1),
+            lastAttemptAt: Variable.withDateTime(now),
             leaseUntil: Variable.withDateTime(leaseUntil),
           ),
         );
 
         final updatedQuery = _db.select(_db.syncQueue)
-          ..where((tbl) => tbl.id.isIn(ids));
+          ..where((tbl) => tbl.id.isIn(ids))
+          ..orderBy([
+            (tbl) =>
+                OrderingTerm(expression: tbl.createdAt, mode: OrderingMode.asc),
+          ]);
         final updatedRows = await updatedQuery.get();
 
         return Success(updatedRows.map(SyncQueueItemMapper.fromData).toList());
@@ -177,8 +248,8 @@ class SyncQueueRepositoryImpl implements SyncQueueRepository {
       final query = _db.select(_db.syncQueue)
         ..where(
           (tbl) =>
-              (tbl.status.equals(SyncQueueItemStatus.pending.name) |
-                  tbl.status.equals(SyncQueueItemStatus.waiting.name)) &
+              tbl.status.equals(SyncQueueItemStatus.pending.name) &
+              tbl.batchId.isNull() &
               tbl.entityTable.equals(table) &
               tbl.entityId.equals(entityId),
         )
@@ -205,6 +276,9 @@ class SyncQueueRepositoryImpl implements SyncQueueRepository {
     String? lastError,
   }) async {
     try {
+      final clearLease = status == SyncQueueItemStatus.waiting ||
+          status == SyncQueueItemStatus.failed ||
+          status == SyncQueueItemStatus.completed;
       final statement = _db.update(_db.syncQueue)
         ..where((tbl) => tbl.id.equals(id));
       await statement.write(
@@ -217,8 +291,9 @@ class SyncQueueRepositoryImpl implements SyncQueueRepository {
               : const Value.absent(),
           nextRetryAt:
               nextRetryAt != null ? Value(nextRetryAt) : const Value.absent(),
-          leaseUntil:
-              leaseUntil != null ? Value(leaseUntil) : const Value.absent(),
+          leaseUntil: leaseUntil != null
+              ? Value(leaseUntil)
+              : (clearLease ? const Value(null) : const Value.absent()),
           lastError:
               lastError != null ? Value(lastError) : const Value.absent(),
         ),

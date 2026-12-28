@@ -20,24 +20,69 @@ class _AuthenticatedClient extends http.BaseClient {
     request.headers.addAll(_headers);
     return _client.send(request);
   }
+
+  @override
+  void close() {
+    _client.close();
+  }
 }
 
 class GoogleDriveSyncProvider implements SyncProvider {
+  _AuthenticatedClient? _authClient;
   drive.DriveApi? _driveApi;
   String? _rootFolderId;
   String? _syncFolderId;
   String? _attachmentsFolderId;
+  final Set<String> _uploadedBatchIds = {};
 
   @override
   String get providerId => 'google_drive';
 
+  static String _escapeQuery(String value) {
+    return value.replaceAll(r'\', r'\\').replaceAll("'", r"\'");
+  }
+
+  static Failure _classifyError(String context, Object error) {
+    if (error is Failure) return error;
+    if (error is drive.DetailedApiRequestError) {
+      final status = error.status;
+      if (status == 401) {
+        return SyncFailure(
+          '$context: Google authentication expired (HTTP 401).',
+          error: error,
+          isAuthError: true,
+          statusCode: 401,
+        );
+      }
+      if (status == 403) {
+        return SyncFailure(
+          '$context: Google Drive permission denied or quota exceeded (HTTP 403).',
+          error: error,
+          statusCode: 403,
+        );
+      }
+      return SyncFailure(
+        '$context: HTTP $status ${error.message ?? ''}'.trim(),
+        error: error,
+        statusCode: status,
+      );
+    }
+    if (error is TimeoutException ||
+        error is http.ClientException ||
+        (!kIsWeb && error is io.SocketException)) {
+      return NetworkFailure('$context: $error', error: error);
+    }
+    return SyncFailure('$context: $error', error: error);
+  }
+
   @override
   Future<Result<void>> initialize(String accessToken) async {
     try {
-      final authClient = _AuthenticatedClient({
+      _authClient?.close();
+      _authClient = _AuthenticatedClient({
         'Authorization': 'Bearer $accessToken',
       });
-      _driveApi = drive.DriveApi(authClient);
+      _driveApi = drive.DriveApi(_authClient!);
 
       // Locate or create Root Folder
       _rootFolderId =
@@ -53,39 +98,59 @@ class GoogleDriveSyncProvider implements SyncProvider {
         DriveConstants.databaseFolder,
         _rootFolderId!,
       );
+      if (_syncFolderId == null) {
+        return const Error(
+          SyncFailure('Failed to locate or create sync folder on Drive'),
+        );
+      }
 
       // Locate or create Attachments Folder
       _attachmentsFolderId = await _getOrCreateFolder(
         DriveConstants.attachmentsFolder,
         _rootFolderId!,
       );
+      if (_attachmentsFolderId == null) {
+        return const Error(
+          SyncFailure('Failed to locate or create attachments folder on Drive'),
+        );
+      }
 
       return const Success(null);
     } catch (e) {
-      return Error(SyncFailure('Google Drive initialization error: $e'));
+      _rootFolderId = null;
+      _syncFolderId = null;
+      _attachmentsFolderId = null;
+      return Error(_classifyError('Google Drive initialization error', e));
     }
   }
 
   Future<String?> _getOrCreateFolder(String folderName, String parentId) async {
     if (_driveApi == null) return null;
-    try {
-      final q =
-          "name = '$folderName' and mimeType = 'application/vnd.google-apps.folder' and '$parentId' in parents and trashed = false";
-      final list = await _driveApi!.files.list(q: q);
-      if (list.files != null && list.files!.isNotEmpty) {
-        return list.files!.first.id;
-      }
-
-      final folderMetadata = drive.File()
-        ..name = folderName
-        ..mimeType = 'application/vnd.google-apps.folder'
-        ..parents = [parentId];
-
-      final createdFolder = await _driveApi!.files.create(folderMetadata);
-      return createdFolder.id;
-    } catch (e) {
-      return null;
+    final escapedName = _escapeQuery(folderName);
+    final escapedParent = _escapeQuery(parentId);
+    final q =
+        "name = '$escapedName' and mimeType = 'application/vnd.google-apps.folder' and '$escapedParent' in parents and trashed = false";
+    final list = await _driveApi!.files.list(
+      q: q,
+      spaces: 'drive',
+      pageSize: 10,
+      orderBy: 'createdTime',
+      $fields: 'files(id, name)',
+    );
+    if (list.files != null && list.files!.isNotEmpty) {
+      return list.files!.first.id;
     }
+
+    final folderMetadata = drive.File()
+      ..name = folderName
+      ..mimeType = 'application/vnd.google-apps.folder'
+      ..parents = [parentId];
+
+    final createdFolder = await _driveApi!.files.create(
+      folderMetadata,
+      $fields: 'id',
+    );
+    return createdFolder.id;
   }
 
   @override
@@ -104,13 +169,24 @@ class GoogleDriveSyncProvider implements SyncProvider {
         return const Error(SyncFailure('Upload cancelled by user'));
       }
 
+      final escapedFolder = _escapeQuery(_attachmentsFolderId!);
+      final escapedChecksum = _escapeQuery(checksum);
+
       // 1. Check if an attachment with this checksum already exists
       final q =
-          "'$_attachmentsFolderId' in parents and appProperties has { key='checksum' and value='$checksum' } and trashed = false";
-      final fileList = await _driveApi!.files.list(q: q);
+          "'$escapedFolder' in parents and appProperties has { key='checksum' and value='$escapedChecksum' } and trashed = false";
+      final fileList = await _driveApi!.files.list(
+        q: q,
+        spaces: 'drive',
+        pageSize: 1,
+        $fields: 'files(id)',
+      );
       if (fileList.files != null && fileList.files!.isNotEmpty) {
-        onProgress?.call(1.0);
-        return Success(fileList.files!.first.id ?? '');
+        final existingId = fileList.files!.first.id;
+        if (existingId != null && existingId.isNotEmpty) {
+          onProgress?.call(1.0);
+          return Success(existingId);
+        }
       }
 
       if (kIsWeb) {
@@ -144,21 +220,29 @@ class GoogleDriveSyncProvider implements SyncProvider {
       }
 
       final fileName = file.uri.pathSegments.last;
-      final media = drive.Media(progressStream(), fileLength);
+      final effectiveMime =
+          mimeType.isEmpty ? 'application/octet-stream' : mimeType;
+      final media = drive.Media(
+        progressStream(),
+        fileLength,
+        contentType: effectiveMime,
+      );
       final driveFile = drive.File()
         ..name = fileName
+        ..mimeType = effectiveMime
         ..parents = [_attachmentsFolderId!]
         ..appProperties = {'checksum': checksum};
 
       final uploaded = await _driveApi!.files.create(
         driveFile,
         uploadMedia: media,
+        $fields: 'id',
       );
 
       onProgress?.call(1.0);
       return Success(uploaded.id ?? '');
     } catch (e) {
-      return Error(SyncFailure('Failed to upload attachment: $e'));
+      return Error(_classifyError('Failed to upload attachment', e));
     }
   }
 
@@ -170,6 +254,8 @@ class GoogleDriveSyncProvider implements SyncProvider {
     if (_driveApi == null) {
       return const Error(SyncFailure('Drive API not initialized'));
     }
+    io.File? file;
+    io.IOSink? sink;
     try {
       final drive.Media media = await _driveApi!.files.get(
         remoteFileId,
@@ -182,18 +268,22 @@ class GoogleDriveSyncProvider implements SyncProvider {
         );
       }
 
-      final file = io.File(destinationPath);
-      final sink = file.openWrite();
+      file = io.File(destinationPath);
+      await file.parent.create(recursive: true);
+      sink = file.openWrite();
       await media.stream.pipe(sink);
       await sink.close();
+      sink = null;
 
       return const Success(null);
     } catch (e) {
-      return Error(SyncFailure('Failed to download attachment: $e'));
+      await sink?.close().catchError((_) {});
+      if (file != null && await file.exists()) {
+        await file.delete().catchError((_) => file!);
+      }
+      return Error(_classifyError('Failed to download attachment', e));
     }
   }
-
-  // Removed _incrementAndGetGeneration
 
   @override
   Future<Result<void>> uploadChanges(
@@ -204,29 +294,47 @@ class GoogleDriveSyncProvider implements SyncProvider {
       return const Error(SyncFailure('Drive API not initialized'));
     }
     try {
+      final escapedFolder = _escapeQuery(_syncFolderId!);
+      final escapedBatchId = _escapeQuery(batchId);
+
       // Idempotency check: see if batch already exists
       final q =
-          "'$_syncFolderId' in parents and appProperties has { key='batchId' and value='$batchId' } and trashed = false";
-      final fileList = await _driveApi!.files.list(q: q);
+          "'$escapedFolder' in parents and appProperties has { key='batchId' and value='$escapedBatchId' } and trashed = false";
+      final fileList = await _driveApi!.files.list(
+        q: q,
+        spaces: 'drive',
+        pageSize: 1,
+        $fields: 'files(id)',
+      );
       if (fileList.files != null && fileList.files!.isNotEmpty) {
-        // Batch already processed successfully
+        _uploadedBatchIds.add(batchId);
         return const Success(null);
       }
 
       final content = jsonEncode(payload);
       final bytes = utf8.encode(content);
       final stream = Stream.value(bytes);
-      final media = drive.Media(stream, bytes.length);
+      final media = drive.Media(
+        stream,
+        bytes.length,
+        contentType: 'application/json',
+      );
 
       final driveFile = drive.File()
         ..name = 'batch_$batchId.json'
+        ..mimeType = 'application/json'
         ..parents = [_syncFolderId!]
         ..appProperties = {'batchId': batchId};
 
-      await _driveApi!.files.create(driveFile, uploadMedia: media);
+      await _driveApi!.files.create(
+        driveFile,
+        uploadMedia: media,
+        $fields: 'id',
+      );
+      _uploadedBatchIds.add(batchId);
       return const Success(null);
     } catch (e) {
-      return Error(SyncFailure('Failed to upload batch changes: $e'));
+      return Error(_classifyError('Failed to upload batch changes', e));
     }
   }
 
@@ -236,13 +344,46 @@ class GoogleDriveSyncProvider implements SyncProvider {
       return const Error(SyncFailure('Drive API not initialized'));
     }
     try {
-      final res = await _driveApi!.changes.getStartPageToken();
+      final res = await _driveApi!.changes.getStartPageToken(
+        supportsAllDrives: false,
+      );
       if (res.startPageToken == null) {
         return const Error(SyncFailure('Start page token was null'));
       }
       return Success(res.startPageToken!);
     } catch (e) {
-      return Error(SyncFailure('Failed to get start page token: $e'));
+      return Error(_classifyError('Failed to get start page token', e));
+    }
+  }
+
+  Future<void> _appendBatchFileChanges({
+    required String fileId,
+    required String batchId,
+    required List<Map<String, dynamic>> destination,
+  }) async {
+    final drive.Media media = await _driveApi!.files.get(
+      fileId,
+      downloadOptions: drive.DownloadOptions.fullMedia,
+    ) as drive.Media;
+
+    final contentBytes = await media.stream.fold<List<int>>(
+      [],
+      (previous, element) => previous..addAll(element),
+    );
+    final contentString = utf8.decode(contentBytes);
+    final data = jsonDecode(contentString) as Map<String, dynamic>;
+    final deviceId = data['deviceId'] as String?;
+
+    final changesData = data['changes'] as List<dynamic>? ?? [];
+    for (final changeItem in changesData) {
+      if (changeItem is Map) {
+        final normalized = Map<String, dynamic>.from(changeItem);
+        normalized['batchId'] = batchId;
+        if (deviceId != null) {
+          normalized['deviceId'] = deviceId;
+        }
+        destination.add(normalized);
+      }
     }
   }
 
@@ -254,10 +395,13 @@ class GoogleDriveSyncProvider implements SyncProvider {
       return const Error(SyncFailure('Drive API not initialized'));
     }
     try {
+      final escapedFolder = _escapeQuery(_syncFolderId!);
       final q =
-          "'$_syncFolderId' in parents and name contains 'batch_' and trashed = false";
+          "'$escapedFolder' in parents and name contains 'batch_' and trashed = false";
       final fileList = await _driveApi!.files.list(
         q: q,
+        spaces: 'drive',
+        pageSize: 100,
         pageToken: cursor,
         orderBy: 'createdTime',
         $fields: 'nextPageToken, files(id, name, appProperties)',
@@ -266,38 +410,25 @@ class GoogleDriveSyncProvider implements SyncProvider {
       final results = <Map<String, dynamic>>[];
       if (fileList.files != null) {
         for (final file in fileList.files!) {
-          final batchId = file.appProperties?['batchId'] ??
-              file.name?.replaceAll('batch_', '').replaceAll('.json', '');
-          if (file.id != null) {
-            final drive.Media media = await _driveApi!.files.get(
-              file.id!,
-              downloadOptions: drive.DownloadOptions.fullMedia,
-            ) as drive.Media;
-
-            final contentBytes = await media.stream.fold<List<int>>(
-              [],
-              (previous, element) => previous..addAll(element),
-            );
-            final contentString = utf8.decode(contentBytes);
-            final data = jsonDecode(contentString) as Map<String, dynamic>;
-            final deviceId = data['deviceId'] as String?;
-
-            final changesData = data['changes'] as List<dynamic>? ?? [];
-            for (final changeItem in changesData) {
-              if (changeItem is Map<String, dynamic>) {
-                changeItem['batchId'] = batchId;
-                if (deviceId != null) {
-                  changeItem['deviceId'] = deviceId;
-                }
-                results.add(changeItem);
-              }
-            }
+          final name = file.name ?? '';
+          if (!name.startsWith('batch_') || !name.endsWith('.json')) {
+            continue;
           }
+          final batchId = file.appProperties?['batchId'] ??
+              name.substring('batch_'.length, name.length - '.json'.length);
+          if (_uploadedBatchIds.contains(batchId) || file.id == null) {
+            continue;
+          }
+          await _appendBatchFileChanges(
+            fileId: file.id!,
+            batchId: batchId,
+            destination: results,
+          );
         }
       }
 
-      String? nextCursor = fileList.nextPageToken;
-      bool hasMore = fileList.nextPageToken != null;
+      final nextCursor = fileList.nextPageToken;
+      final hasMore = nextCursor != null;
 
       return Success(
         SyncDownloadResult(
@@ -307,7 +438,7 @@ class GoogleDriveSyncProvider implements SyncProvider {
         ),
       );
     } catch (e) {
-      return Error(SyncFailure('Failed to download historical batches: $e'));
+      return Error(_classifyError('Failed to download historical batches', e));
     }
   }
 
@@ -319,7 +450,7 @@ class GoogleDriveSyncProvider implements SyncProvider {
       return const Error(SyncFailure('Drive API not initialized'));
     }
     try {
-      String pageToken = cursor ??
+      final String pageToken = cursor ??
           await _driveApi!.changes
               .getStartPageToken()
               .then((r) => r.startPageToken ?? '');
@@ -344,44 +475,28 @@ class GoogleDriveSyncProvider implements SyncProvider {
           final file = change.file;
           if (file == null || file.trashed == true) continue;
 
+          final name = file.name ?? '';
           if (file.parents != null &&
               file.parents!.contains(_syncFolderId) &&
-              (file.name?.startsWith('batch_') ?? false)) {
+              name.startsWith('batch_') &&
+              name.endsWith('.json')) {
             final batchId = file.appProperties?['batchId'] ??
-                file.name?.replaceAll('batch_', '').replaceAll('.json', '');
-
-            if (change.fileId != null) {
-              final drive.Media media = await _driveApi!.files.get(
-                change.fileId!,
-                downloadOptions: drive.DownloadOptions.fullMedia,
-              ) as drive.Media;
-
-              final contentBytes = await media.stream.fold<List<int>>(
-                [],
-                (previous, element) => previous..addAll(element),
-              );
-              final contentString = utf8.decode(contentBytes);
-              final data = jsonDecode(contentString) as Map<String, dynamic>;
-              final deviceId = data['deviceId'] as String?;
-
-              final changesData = data['changes'] as List<dynamic>? ?? [];
-              for (final changeItem in changesData) {
-                if (changeItem is Map<String, dynamic>) {
-                  changeItem['batchId'] = batchId;
-                  if (deviceId != null) {
-                    changeItem['deviceId'] = deviceId;
-                  }
-                  results.add(changeItem);
-                }
-              }
+                name.substring('batch_'.length, name.length - '.json'.length);
+            if (_uploadedBatchIds.contains(batchId) || change.fileId == null) {
+              continue;
             }
+            await _appendBatchFileChanges(
+              fileId: change.fileId!,
+              batchId: batchId,
+              destination: results,
+            );
           }
         }
       }
 
-      String? nextCursor =
+      final nextCursor =
           changeList.nextPageToken ?? changeList.newStartPageToken;
-      bool hasMore = changeList.nextPageToken != null;
+      final hasMore = changeList.nextPageToken != null;
 
       return Success(
         SyncDownloadResult(
@@ -391,7 +506,7 @@ class GoogleDriveSyncProvider implements SyncProvider {
         ),
       );
     } catch (e) {
-      return Error(SyncFailure('Failed to download changes: $e'));
+      return Error(_classifyError('Failed to download changes', e));
     }
   }
 
@@ -409,7 +524,13 @@ class GoogleDriveSyncProvider implements SyncProvider {
         'usageInDrive': quota?.usageInDrive,
       });
     } catch (e) {
-      return Error(SyncFailure('Failed to fetch storage info: $e'));
+      return Error(_classifyError('Failed to fetch storage info', e));
     }
+  }
+
+  void dispose() {
+    _authClient?.close();
+    _authClient = null;
+    _driveApi = null;
   }
 }

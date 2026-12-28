@@ -22,7 +22,16 @@ class StorageFailure extends Failure {
 
 /// Synchronization errors (e.g., Google Drive API limits, conflict issues).
 class SyncFailure extends Failure {
-  const SyncFailure(super.message, {super.error, super.stackTrace});
+  final bool isAuthError;
+  final int? statusCode;
+
+  const SyncFailure(
+    super.message, {
+    super.error,
+    super.stackTrace,
+    this.isAuthError = false,
+    this.statusCode,
+  });
 }
 
 /// Network errors (e.g., no internet connection).

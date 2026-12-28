@@ -1,78 +1,174 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:ketion/features/auth/presentation/providers/auth_providers.dart';
-import 'package:ketion/features/sync/presentation/providers/sync_providers.dart';
 import 'package:ketion/core/utils/result.dart';
+import 'package:ketion/features/settings/domain/models/app_settings_model.dart';
+import 'package:ketion/features/settings/presentation/providers/settings_providers.dart';
+import 'package:ketion/features/sync/presentation/providers/sync_providers.dart';
 
 class SyncSettingsSection extends ConsumerWidget {
-  const SyncSettingsSection({super.key});
+  final AppSettingsModel settings;
+
+  const SyncSettingsSection({
+    super.key,
+    required this.settings,
+  });
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final syncState = ref.watch(syncControllerProvider);
+    final pendingCountAsync = ref.watch(pendingSyncCountProvider);
+    final pendingCount = pendingCountAsync.valueOrNull ?? 0;
     final theme = Theme.of(context);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
+        const Padding(
+          padding: EdgeInsets.all(16.0),
           child: Text(
-            'Synchronization',
-            style: theme.textTheme.titleMedium?.copyWith(
-              color: theme.colorScheme.primary,
+            'Google Drive Sync',
+            style: TextStyle(
+              fontSize: 14,
               fontWeight: FontWeight.bold,
+              color: Colors.grey,
             ),
           ),
         ),
-        Card(
-          margin: const EdgeInsets.symmetric(horizontal: 16.0),
-          child: Column(
-            children: [
-              ListTile(
-                leading: const Icon(Icons.cloud_sync),
-                title: const Text('Google Drive Sync'),
-                subtitle: Text(_getStatusText(syncState.status)),
-                trailing: _buildTrailing(context, ref, syncState),
-              ),
-              if (syncState.errorMessage != null)
-                Padding(
-                  padding: const EdgeInsets.only(
-                    left: 16.0,
-                    right: 16.0,
-                    bottom: 16.0,
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(
-                        Icons.error_outline,
-                        color: theme.colorScheme.error,
-                        size: 16,
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          syncState.errorMessage!,
-                          style: theme.textTheme.bodySmall
-                              ?.copyWith(color: theme.colorScheme.error),
-                        ),
-                      ),
-                    ],
+        ListTile(
+          leading: Icon(
+            syncState.isAuthenticated ? Icons.cloud_done : Icons.cloud_off,
+            color: syncState.isAuthenticated
+                ? theme.colorScheme.primary
+                : theme.colorScheme.onSurfaceVariant,
+          ),
+          title: Text(
+            syncState.isAuthenticated
+                ? (syncState.accountEmail ?? 'Connected to Google Drive')
+                : 'Google Drive Account',
+          ),
+          subtitle: Text(_buildSubtitle(syncState, pendingCount)),
+          trailing: syncState.status == SyncUiStatus.syncing
+              ? const SizedBox(
+                  width: 24,
+                  height: 24,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : syncState.isAuthenticated
+                  ? TextButton(
+                      onPressed: () => _handleSignOut(context, ref),
+                      child: const Text('Sign Out'),
+                    )
+                  : ElevatedButton(
+                      onPressed: () => _handleSignIn(context, ref),
+                      child: const Text('Sign In'),
+                    ),
+        ),
+        if (syncState.errorMessage != null)
+          Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: 16.0,
+              vertical: 4.0,
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(
+                  Icons.error_outline,
+                  color: theme.colorScheme.error,
+                  size: 16,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    syncState.errorMessage!,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.error,
+                    ),
                   ),
                 ),
-            ],
+              ],
+            ),
           ),
+        SwitchListTile(
+          secondary: const Icon(Icons.sync_rounded),
+          title: const Text('Auto Sync'),
+          subtitle: const Text(
+            'Sync automatically on launch, resume, and reconnect',
+          ),
+          value: settings.autoSync,
+          onChanged: (bool value) {
+            ref.read(appSettingsProvider.notifier).updateAutoSync(value);
+          },
+        ),
+        ListTile(
+          leading: const Icon(Icons.timer),
+          title: const Text('Sync Frequency'),
+          trailing: DropdownButton<String>(
+            value: settings.syncFrequency,
+            onChanged: (String? newValue) {
+              if (newValue != null) {
+                ref
+                    .read(appSettingsProvider.notifier)
+                    .updateSyncFrequency(newValue);
+              }
+            },
+            items: <String>[
+              'Manual',
+              '15 minutes',
+              '30 minutes',
+              '1 hour',
+              'Daily',
+            ].map<DropdownMenuItem<String>>((String value) {
+              return DropdownMenuItem<String>(
+                value: value,
+                child: Text(value),
+              );
+            }).toList(),
+          ),
+        ),
+        ListTile(
+          leading: const Icon(Icons.sync),
+          title: const Text('Sync Now'),
+          subtitle: const Text('Upload local changes and fetch remote updates'),
+          enabled: syncState.status != SyncUiStatus.syncing,
+          onTap: () => _handleSyncNow(context, ref),
+        ),
+        ListTile(
+          leading: const Icon(Icons.cloud_download_outlined),
+          title: const Text('Full Resync'),
+          subtitle: const Text(
+            'Re-scan Google Drive history for missed changes',
+          ),
+          enabled: syncState.isAuthenticated &&
+              syncState.status != SyncUiStatus.syncing,
+          onTap: () => _handleFullResync(context, ref),
         ),
       ],
     );
   }
+
+  String _buildSubtitle(SyncUiState syncState, int pendingCount) {
+    final parts = <String>[_getStatusText(syncState.status)];
+    if (pendingCount > 0) {
+      parts.add('$pendingCount pending');
+    }
+    if (syncState.lastSyncedAt != null) {
+      final local = syncState.lastSyncedAt!.toLocal();
+      final formatted =
+          '${local.year}-${_two(local.month)}-${_two(local.day)} ${_two(local.hour)}:${_two(local.minute)}';
+      parts.add('Last: $formatted');
+    }
+    return parts.join(' • ');
+  }
+
+  String _two(int value) => value.toString().padLeft(2, '0');
 
   String _getStatusText(SyncUiStatus status) {
     switch (status) {
       case SyncUiStatus.savedLocally:
         return 'Saved locally';
       case SyncUiStatus.syncPending:
-        return 'Sync pending...';
+        return 'Sync pending';
       case SyncUiStatus.syncing:
         return 'Syncing...';
       case SyncUiStatus.synced:
@@ -82,46 +178,74 @@ class SyncSettingsSection extends ConsumerWidget {
       case SyncUiStatus.syncFailed:
         return 'Sync failed';
       case SyncUiStatus.authenticationRequired:
-        return 'Authentication required';
+        return 'Sign in required';
     }
   }
 
-  Widget _buildTrailing(
-    BuildContext context,
-    WidgetRef ref,
-    SyncUiState syncState,
-  ) {
-    if (syncState.status == SyncUiStatus.authenticationRequired) {
-      return ElevatedButton(
-        onPressed: () => _signIn(ref),
-        child: const Text('Sign In'),
+  Future<void> _handleSignIn(BuildContext context, WidgetRef ref) async {
+    final result = await ref.read(syncControllerProvider.notifier).signIn();
+    if (!context.mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.hideCurrentSnackBar();
+    if (result is Success) {
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text('Connected to Google Drive and synced successfully.'),
+        ),
+      );
+    } else if (result is Error) {
+      messenger.showSnackBar(
+        SnackBar(content: Text(result.failure.message)),
       );
     }
+  }
 
-    if (syncState.status == SyncUiStatus.syncing) {
-      return const SizedBox(
-        width: 24,
-        height: 24,
-        child: CircularProgressIndicator(strokeWidth: 2),
-      );
-    }
-
-    return IconButton(
-      icon: const Icon(Icons.sync),
-      onPressed: () {
-        ref.read(syncControllerProvider.notifier).syncNow();
-      },
+  Future<void> _handleSignOut(BuildContext context, WidgetRef ref) async {
+    await ref.read(syncControllerProvider.notifier).signOut();
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Signed out of Google Drive.')),
     );
   }
 
-  Future<void> _signIn(WidgetRef ref) async {
-    final authService = ref.read(authServiceProvider);
-    final result = await authService
-        .signIn(['https://www.googleapis.com/auth/drive.file']);
+  Future<void> _handleSyncNow(BuildContext context, WidgetRef ref) async {
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(const SnackBar(content: Text('Syncing...')));
+
+    final result = await ref.read(syncControllerProvider.notifier).syncNow();
+    if (!context.mounted) return;
+    messenger.hideCurrentSnackBar();
     if (result is Success) {
-      await ref
-          .read(syncControllerProvider.notifier)
-          .syncNow(); // Also re-initializes
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Sync completed successfully')),
+      );
+    } else if (result is Error) {
+      messenger.showSnackBar(
+        SnackBar(content: Text('Sync failed: ${result.failure.message}')),
+      );
+    }
+  }
+
+  Future<void> _handleFullResync(BuildContext context, WidgetRef ref) async {
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(
+      const SnackBar(content: Text('Running full resync...')),
+    );
+
+    final result =
+        await ref.read(syncControllerProvider.notifier).fullResync();
+    if (!context.mounted) return;
+    messenger.hideCurrentSnackBar();
+    if (result is Success) {
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Full resync completed successfully')),
+      );
+    } else if (result is Error) {
+      messenger.showSnackBar(
+        SnackBar(content: Text('Full resync failed: ${result.failure.message}')),
+      );
     }
   }
 }

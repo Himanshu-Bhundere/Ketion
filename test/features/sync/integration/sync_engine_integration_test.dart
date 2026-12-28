@@ -907,5 +907,125 @@ void main() {
       expect(authService.forceRefreshCalls, 1);
       expect(syncProvider.initCallCount, 2);
     });
+
+    test(
+        'Auto re-uploads all local data and reports progress % when Drive is empty',
+        () async {
+      final now = DateTime.now().toUtc();
+      await database.into(database.pages).insert(
+            PagesCompanion.insert(
+              id: 'local-p1',
+              title: const Value('Local Note'),
+              version: const Value(2),
+              createdAt: now,
+              updatedAt: now,
+            ),
+          );
+      await database.into(database.blocks).insert(
+            BlocksCompanion.insert(
+              id: 'local-b1',
+              pageId: 'local-p1',
+              type: 'text',
+              position: 0.0,
+              data: '{"runtimeType":"text","spans":[]}',
+              version: const Value(1),
+              createdAt: now,
+              updatedAt: now,
+            ),
+          );
+      await database.into(database.attachments).insert(
+            AttachmentsCompanion.insert(
+              id: 'local-att1',
+              blockId: 'local-b1',
+              driveFileId: const Value('stale-drive-id'),
+              localPath: const Value('ab/file.png'),
+              mimeType: 'image/png',
+              fileSize: 123,
+              uploadStatus: const Value('Uploaded'),
+              createdAt: Value(now),
+              updatedAt: Value(now),
+            ),
+          );
+      await database.into(database.processedBatches).insert(
+            ProcessedBatchesCompanion.insert(
+              batchId: 'old-batch-1',
+              deviceId: 'device-1',
+              processedAt: Value(now),
+            ),
+          );
+
+      final progressEvents = <double>[];
+      final engineWithCleanDrive = SyncEngineRepositoryImpl(
+        db: database,
+        authService: authService,
+        syncProvider: syncProvider,
+        stateRepository: syncStateRepo,
+        queueRepository: syncQueue,
+        conflictResolver: ConflictResolver(database),
+        entityApplier: SyncEntityApplier(database),
+        hasRemoteBatchesOverride: () async => const Success(false),
+        onProgress: (p, _) => progressEvents.add(p),
+      );
+
+      syncProvider.useSeparateHistorical = true;
+      syncProvider.historicalChanges = [];
+      syncProvider.returnChanges = [];
+
+      final res = await engineWithCleanDrive.syncNow();
+      expect(res.isSuccess, isTrue);
+      expect(syncProvider.pushBatchCallCount, 1);
+
+      // Attachment was reset so binary re-uploads to clean Drive
+      final att = await (database.select(database.attachments)
+            ..where((t) => t.id.equals('local-att1')))
+          .getSingle();
+      expect(att.driveFileId, isNull);
+      expect(att.uploadStatus, 'Pending');
+
+      // Stale processed batch cleared; only newly uploaded batch remains
+      final processed = await database.select(database.processedBatches).get();
+      expect(processed.map((e) => e.batchId), isNot(contains('old-batch-1')));
+      expect(processed.length, 1);
+
+      // Progress reported monotonically up to metadata completion
+      expect(progressEvents, isNotEmpty);
+      expect(progressEvents.last, greaterThanOrEqualTo(0.85));
+      for (var i = 1; i < progressEvents.length; i++) {
+        expect(progressEvents[i], greaterThanOrEqualTo(progressEvents[i - 1]));
+      }
+    });
+
+    test('Does not re-seed local data when Drive already has batches',
+        () async {
+      final now = DateTime.now().toUtc();
+      await database.into(database.pages).insert(
+            PagesCompanion.insert(
+              id: 'existing-p1',
+              title: const Value('Already Synced'),
+              version: const Value(1),
+              createdAt: now,
+              updatedAt: now,
+            ),
+          );
+
+      final engineWithRemoteData = SyncEngineRepositoryImpl(
+        db: database,
+        authService: authService,
+        syncProvider: syncProvider,
+        stateRepository: syncStateRepo,
+        queueRepository: syncQueue,
+        conflictResolver: ConflictResolver(database),
+        entityApplier: SyncEntityApplier(database),
+        hasRemoteBatchesOverride: () async => const Success(true),
+      );
+
+      syncProvider.useSeparateHistorical = true;
+      syncProvider.historicalChanges = [];
+      syncProvider.returnChanges = [];
+
+      final res = await engineWithRemoteData.syncNow();
+      expect(res.isSuccess, isTrue);
+      expect(syncProvider.pushBatchCallCount, 0);
+    });
   });
 }

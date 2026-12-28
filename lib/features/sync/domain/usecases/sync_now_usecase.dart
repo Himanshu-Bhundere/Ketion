@@ -6,16 +6,18 @@ import 'package:ketion/features/sync/domain/repositories/sync_engine_repository.
 class SyncNowUseCase {
   final SyncEngineRepository repository;
   final AttachmentSyncService attachmentSyncService;
+  final void Function(double progress, String message)? onProgress;
 
   SyncNowUseCase(
     this.repository,
-    this.attachmentSyncService,
-  );
+    this.attachmentSyncService, {
+    this.onProgress,
+  });
 
   Future<Result<void>> call() async {
     final result = await repository.syncNow();
     if (result is Success) {
-      // Sync attachments after metadata sync succeeds
+      onProgress?.call(0.86, 'Syncing attachments...');
       await attachmentSyncService.syncPendingAttachments();
 
       // Push newly assigned driveFileIds in the same sync cycle so other
@@ -23,8 +25,15 @@ class SyncNowUseCase {
       if (attachmentSyncService is AttachmentSyncServiceImpl &&
           (attachmentSyncService as AttachmentSyncServiceImpl)
               .lastSyncUploadedAny) {
-        return await repository.syncNow();
+        onProgress?.call(0.98, 'Finalizing attachment metadata...');
+        final followUp = await repository.syncNow();
+        if (followUp is Success) {
+          onProgress?.call(1.0, 'Sync complete');
+        }
+        return followUp;
       }
+
+      onProgress?.call(1.0, 'Sync complete');
     }
     return result;
   }

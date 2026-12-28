@@ -16,6 +16,7 @@ class SyncSettingsSection extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final syncState = ref.watch(syncControllerProvider);
+    final syncProgress = ref.watch(syncProgressProvider);
     final pendingCountAsync = ref.watch(pendingSyncCountProvider);
     final pendingCount = pendingCountAsync.valueOrNull ?? 0;
     final theme = Theme.of(context);
@@ -46,12 +47,16 @@ class SyncSettingsSection extends ConsumerWidget {
                 ? (syncState.accountEmail ?? 'Connected to Google Drive')
                 : 'Google Drive Account',
           ),
-          subtitle: Text(_buildSubtitle(syncState, pendingCount)),
+          subtitle: Text(
+            _buildSubtitle(syncState, syncProgress, pendingCount),
+          ),
           trailing: syncState.status == SyncUiStatus.syncing
-              ? const SizedBox(
-                  width: 24,
-                  height: 24,
-                  child: CircularProgressIndicator(strokeWidth: 2),
+              ? Text(
+                  '${syncProgress?.percentage ?? 0}%',
+                  style: theme.textTheme.labelLarge?.copyWith(
+                    color: theme.colorScheme.primary,
+                    fontWeight: FontWeight.bold,
+                  ),
                 )
               : syncState.isAuthenticated
                   ? TextButton(
@@ -63,6 +68,46 @@ class SyncSettingsSection extends ConsumerWidget {
                       child: const Text('Sign In'),
                     ),
         ),
+        if (syncState.status == SyncUiStatus.syncing)
+          Padding(
+            padding: const EdgeInsets.only(
+              left: 16.0,
+              right: 16.0,
+              bottom: 12.0,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                LinearProgressIndicator(
+                  value: syncProgress != null && syncProgress.progress > 0
+                      ? syncProgress.progress.clamp(0.0, 1.0)
+                      : null,
+                  minHeight: 6,
+                  borderRadius: BorderRadius.circular(3),
+                ),
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        syncProgress?.message ?? 'Syncing...',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                    Text(
+                      '${syncProgress?.percentage ?? 0}%',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        fontWeight: FontWeight.w600,
+                        color: theme.colorScheme.primary,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
         if (syncState.errorMessage != null)
           Padding(
             padding: const EdgeInsets.symmetric(
@@ -147,8 +192,16 @@ class SyncSettingsSection extends ConsumerWidget {
     );
   }
 
-  String _buildSubtitle(SyncUiState syncState, int pendingCount) {
-    final parts = <String>[_getStatusText(syncState.status)];
+  String _buildSubtitle(
+    SyncUiState syncState,
+    SyncProgressSnapshot? syncProgress,
+    int pendingCount,
+  ) {
+    final statusText = syncState.status == SyncUiStatus.syncing &&
+            syncProgress != null
+        ? 'Syncing... ${syncProgress.percentage}%'
+        : _getStatusText(syncState.status);
+    final parts = <String>[statusText];
     if (pendingCount > 0) {
       parts.add('$pendingCount pending');
     }

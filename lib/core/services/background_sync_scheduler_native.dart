@@ -1,5 +1,6 @@
 import 'dart:io' show Platform;
 import 'package:workmanager/workmanager.dart';
+import 'package:ketion/core/utils/logger.dart';
 import 'background_sync_scheduler.dart';
 
 class NativeBackgroundSyncScheduler implements BackgroundSyncScheduler {
@@ -16,26 +17,33 @@ class NativeBackgroundSyncScheduler implements BackgroundSyncScheduler {
       return;
     }
 
-    final effectiveFrequency =
-        frequency < const Duration(minutes: 15)
-            ? const Duration(minutes: 15)
-            : frequency;
+    final effectiveFrequency = frequency < const Duration(minutes: 15)
+        ? const Duration(minutes: 15)
+        : frequency;
 
-    await Workmanager().registerPeriodicTask(
-      periodicSyncTask,
-      periodicSyncTask,
-      frequency: effectiveFrequency,
-      constraints: Constraints(
-        networkType: NetworkType.connected,
-      ),
-      existingWorkPolicy: ExistingPeriodicWorkPolicy.update,
-    );
+    try {
+      await Workmanager().registerPeriodicTask(
+        periodicSyncTask,
+        periodicSyncTask,
+        frequency: effectiveFrequency,
+        constraints: Constraints(
+          networkType: NetworkType.connected,
+        ),
+        existingWorkPolicy: ExistingPeriodicWorkPolicy.update,
+      );
+    } catch (e) {
+      appLogger.w('Failed to schedule background sync task: $e');
+    }
   }
 
   @override
   Future<void> cancelSync() async {
     if (!_isMobileSupported) return;
-    await Workmanager().cancelByUniqueName(periodicSyncTask);
+    try {
+      await Workmanager().cancelByUniqueName(periodicSyncTask);
+    } catch (e) {
+      appLogger.w('Failed to cancel background sync task: $e');
+    }
   }
 }
 

@@ -12,13 +12,14 @@ import 'package:ketion/features/sync/domain/providers/sync_provider.dart';
 class _AuthenticatedClient extends http.BaseClient {
   final Map<String, String> _headers;
   final http.Client _client = http.Client();
+  static const Duration _requestTimeout = Duration(seconds: 45);
 
   _AuthenticatedClient(this._headers);
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) {
     request.headers.addAll(_headers);
-    return _client.send(request);
+    return _client.send(request).timeout(_requestTimeout);
   }
 
   @override
@@ -507,6 +508,32 @@ class GoogleDriveSyncProvider implements SyncProvider {
       );
     } catch (e) {
       return Error(_classifyError('Failed to download changes', e));
+    }
+  }
+
+  /// Returns true if the remote `Ketion/Database` folder contains at least one
+  /// sync batch file (`batch_*.json`). Used to detect a wiped/clean Drive.
+  Future<Result<bool>> hasAnyRemoteBatches() async {
+    if (_driveApi == null || _syncFolderId == null) {
+      return const Error(SyncFailure('Drive API not initialized'));
+    }
+    try {
+      final escapedFolder = _escapeQuery(_syncFolderId!);
+      final q =
+          "'$escapedFolder' in parents and name contains 'batch_' and trashed = false";
+      final fileList = await _driveApi!.files.list(
+        q: q,
+        spaces: 'drive',
+        pageSize: 10,
+        $fields: 'files(id, name)',
+      );
+      final hasBatch = (fileList.files ?? []).any((file) {
+        final name = file.name ?? '';
+        return name.startsWith('batch_') && name.endsWith('.json');
+      });
+      return Success(hasBatch);
+    } catch (e) {
+      return Error(_classifyError('Failed to inspect Drive workspace', e));
     }
   }
 

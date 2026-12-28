@@ -5,7 +5,10 @@ import 'package:ketion/core/services/background_sync_scheduler_factory.dart';
 import 'package:ketion/core/services/connectivity_service.dart';
 import 'package:ketion/core/services/connectivity_service_impl.dart';
 import 'package:ketion/features/auth/presentation/providers/auth_providers.dart';
+import 'package:ketion/features/media/data/repositories/attachment_repository_impl.dart';
+import 'package:ketion/features/media/data/services/attachment_storage_service.dart';
 import 'package:ketion/features/media/data/services/attachment_sync_service_impl.dart';
+import 'package:ketion/features/media/presentation/providers/attachment_provider.dart';
 import 'package:ketion/features/settings/presentation/providers/settings_providers.dart';
 import 'package:ketion/features/sync/data/providers/google_drive_sync_provider.dart';
 import 'package:ketion/features/sync/data/repositories/sync_engine_repository_impl.dart';
@@ -26,6 +29,20 @@ import 'package:ketion/features/sync/domain/utils/sync_mutex.dart';
 export 'package:ketion/features/sync/domain/services/sync_scheduler.dart';
 export 'package:ketion/features/sync/domain/utils/sync_mutex.dart';
 export 'package:ketion/features/sync/presentation/controllers/sync_controller.dart';
+
+class SyncProgressSnapshot {
+  final double progress;
+  final String message;
+
+  const SyncProgressSnapshot({
+    required this.progress,
+    required this.message,
+  });
+
+  int get percentage => (progress.clamp(0.0, 1.0) * 100).round();
+}
+
+final syncProgressProvider = StateProvider<SyncProgressSnapshot?>((ref) => null);
 
 final connectivityServiceProvider = Provider<ConnectivityService>((ref) {
   return ConnectivityServiceImpl();
@@ -77,13 +94,48 @@ final syncEngineRepositoryProvider = Provider<SyncEngineRepository>((ref) {
     conflictResolver: conflictResolver,
     entityApplier: entityApplier,
     db: db,
+    onProgress: (progress, message) {
+      ref.read(syncProgressProvider.notifier).state = SyncProgressSnapshot(
+        progress: progress,
+        message: message,
+      );
+    },
   );
 });
 
 final syncNowUseCaseProvider = Provider<SyncNowUseCase>((ref) {
   final engineRepo = ref.watch(syncEngineRepositoryProvider);
-  final attachmentSyncService = ref.watch(attachmentSyncServiceProvider);
-  return SyncNowUseCase(engineRepo, attachmentSyncService);
+  final attachmentRepo = ref.watch(attachmentRepositoryProvider);
+  final syncProvider = ref.watch(syncProviderInterfaceProvider);
+  final storageService = ref.watch(attachmentStorageServiceProvider);
+  final attachmentSyncService = AttachmentSyncServiceImpl(
+    attachmentRepo,
+    syncProvider,
+    storageService,
+    onProgressChanged: (id, progress) {
+      ref.read(attachmentUploadProgressProvider(id).notifier).state = progress;
+    },
+    onStatusChanged: (id) {
+      ref.invalidate(attachmentProvider(id));
+    },
+    onBatchProgress: (done, total) {
+      final frac = total > 0 ? done / total : 1.0;
+      ref.read(syncProgressProvider.notifier).state = SyncProgressSnapshot(
+        progress: 0.85 + (0.12 * frac),
+        message: 'Syncing attachments ($done/$total)...',
+      );
+    },
+  );
+  return SyncNowUseCase(
+    engineRepo,
+    attachmentSyncService,
+    onProgress: (progress, message) {
+      ref.read(syncProgressProvider.notifier).state = SyncProgressSnapshot(
+        progress: progress,
+        message: message,
+      );
+    },
+  );
 });
 
 final enqueueSyncUseCaseProvider = Provider<EnqueueSyncUseCase>((ref) {

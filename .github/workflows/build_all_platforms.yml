@@ -105,40 +105,6 @@ jobs:
           path: build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
 
-  build_web:
-    name: Build Web
-    needs: analyze_and_test
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up Flutter
-        uses: subosito/flutter-action@v2
-        with:
-          flutter-version: "3.41.9"
-          channel: stable
-          cache: true
-
-      - name: Install Dependencies
-        run: flutter pub get
-
-      - name: Patch super_editor
-        run: dart run tool/patch_super_editor.dart
-
-      - name: Run Build Runner
-        run: dart run build_runner build --delete-conflicting-outputs
-
-      - name: Build Web
-        run: flutter build web --release
-
-      - name: Upload Web Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: ketion-web-build
-          path: build/web
-
   build_windows:
     name: Build Windows Desktop
     needs: analyze_and_test

@@ -21,6 +21,7 @@ class AttachmentSyncServiceImpl implements AttachmentSyncService {
   final Map<String, void Function(double progress)> _progressListeners = {};
   final void Function(String id, double? progress)? _onProgressChanged;
   final void Function(String id)? _onStatusChanged;
+  final void Function(int done, int total)? _onBatchProgress;
   bool lastSyncUploadedAny = false;
 
   AttachmentSyncServiceImpl(
@@ -29,8 +30,10 @@ class AttachmentSyncServiceImpl implements AttachmentSyncService {
     this._storageService, {
     void Function(String id, double? progress)? onProgressChanged,
     void Function(String id)? onStatusChanged,
+    void Function(int done, int total)? onBatchProgress,
   })  : _onProgressChanged = onProgressChanged,
-        _onStatusChanged = onStatusChanged;
+        _onStatusChanged = onStatusChanged,
+        _onBatchProgress = onBatchProgress;
 
   void setProgressListener(String attachmentId, void Function(double progress) listener) {
     _progressListeners[attachmentId] = listener;
@@ -242,20 +245,33 @@ class AttachmentSyncServiceImpl implements AttachmentSyncService {
   Future<void> syncPendingAttachments() async {
     lastSyncUploadedAny = false;
     final pendingUploads = await _repository.getPendingUploads();
+    final pendingDownloads = await _repository.getPendingDownloads();
+    final total = pendingUploads.length + pendingDownloads.length;
+    var done = 0;
+
+    if (total > 0) {
+      _onBatchProgress?.call(0, total);
+    }
+
     for (final attachment in pendingUploads) {
       try {
         await uploadAttachment(attachment);
       } catch (e) {
         // Log or handle individual upload failure, continue with others
+      } finally {
+        done++;
+        _onBatchProgress?.call(done, total);
       }
     }
 
-    final pendingDownloads = await _repository.getPendingDownloads();
     for (final attachment in pendingDownloads) {
       try {
         await downloadAttachment(attachment);
       } catch (e) {
         // Log or handle individual download failure, continue with others
+      } finally {
+        done++;
+        _onBatchProgress?.call(done, total);
       }
     }
   }

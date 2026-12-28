@@ -6,6 +6,14 @@ import 'package:ketion/core/errors/failures.dart';
 import 'package:ketion/core/security/device_identity.dart';
 import 'package:ketion/core/database/app_database.dart';
 import 'package:ketion/features/auth/domain/services/auth_service.dart';
+import 'package:ketion/features/pages/data/models/page_mapper.dart';
+import 'package:ketion/features/blocks/data/models/block_mapper.dart';
+import 'package:ketion/features/collections/data/models/collection_mapper.dart';
+import 'package:ketion/features/tags/data/models/tag_mapper.dart';
+import 'package:ketion/features/media/data/models/attachment_mapper.dart';
+import 'package:ketion/features/media/domain/entities/attachment_upload_status.dart';
+import 'package:ketion/features/reminders/data/models/reminder_mapper.dart';
+import 'package:ketion/features/sync/data/providers/google_drive_sync_provider.dart';
 import 'package:ketion/features/sync/domain/entities/sync_queue_item.dart';
 import 'package:ketion/features/sync/domain/entities/sync_state_entity.dart';
 import 'package:ketion/features/sync/domain/providers/sync_provider.dart';
@@ -16,6 +24,8 @@ import 'package:ketion/features/sync/data/utils/conflict_resolver.dart';
 import 'package:ketion/features/sync/data/utils/drive_constants.dart';
 import 'package:ketion/features/sync/data/utils/sync_entity_applier.dart';
 
+typedef SyncProgressCallback = void Function(double progress, String message);
+
 class SyncEngineRepositoryImpl implements SyncEngineRepository {
   final SyncProvider _syncProvider;
   final AuthService _authService;
@@ -24,6 +34,8 @@ class SyncEngineRepositoryImpl implements SyncEngineRepository {
   final ConflictResolver _conflictResolver;
   final SyncEntityApplier _entityApplier;
   final AppDatabase _db;
+  final SyncProgressCallback? _onProgress;
+  final Future<Result<bool>> Function()? _hasRemoteBatchesOverride;
 
   static const int _maxUploadBatchesPerSync = 100;
   static const int _maxRetryAttempts = 5;
@@ -47,15 +59,23 @@ class SyncEngineRepositoryImpl implements SyncEngineRepository {
     required ConflictResolver conflictResolver,
     required SyncEntityApplier entityApplier,
     required AppDatabase db,
+    SyncProgressCallback? onProgress,
+    Future<Result<bool>> Function()? hasRemoteBatchesOverride,
   })  : _syncProvider = syncProvider,
         _authService = authService,
         _queueRepository = queueRepository,
         _stateRepository = stateRepository,
         _conflictResolver = conflictResolver,
         _entityApplier = entityApplier,
-        _db = db;
+        _db = db,
+        _onProgress = onProgress,
+        _hasRemoteBatchesOverride = hasRemoteBatchesOverride;
 
   bool _isSyncing = false;
+
+  void _reportProgress(double value, String message) {
+    _onProgress?.call(value.clamp(0.0, 1.0), message);
+  }
 
   bool _isAuthFailure(Failure failure) =>
       failure is SyncFailure && failure.isAuthError;
@@ -92,8 +112,273 @@ class SyncEngineRepositoryImpl implements SyncEngineRepository {
     }
   }
 
+  Future<Result<bool>>? _checkRemoteHasBatches() {
+    if (_hasRemoteBatchesOverride != null) {
+      return _hasRemoteBatchesOverride!();
+    }
+    final provider = _syncProvider;
+    if (provider is GoogleDriveSyncProvider) {
+      return provider.hasAnyRemoteBatches();
+    }
+    return null;
+  }
+
+  List<T> _orderParentFirst<T>({
+    required List<T> items,
+    required String Function(T) getId,
+    required String? Function(T) getParentId,
+  }) {
+    final byId = <String, T>{for (final item in items) getId(item): item};
+    final ordered = <T>[];
+    final visited = <String>{};
+    final visiting = <String>{};
+
+    void visit(T item) {
+      final id = getId(item);
+      if (visited.contains(id) || visiting.contains(id)) return;
+      visiting.add(id);
+      final parentId = getParentId(item);
+      if (parentId != null && parentId != id) {
+        final parent = byId[parentId];
+        if (parent != null) {
+          visit(parent);
+        }
+      }
+      visiting.remove(id);
+      visited.add(id);
+      ordered.add(item);
+    }
+
+    for (final item in items) {
+      visit(item);
+    }
+    return ordered;
+  }
+
+  /// Re-enqueues all local database rows when Google Drive's `Ketion/Database`
+  /// folder is completely clean/empty so the local device automatically re-seeds
+  /// Drive without needing a separate button.
+  Future<int> _seedLocalDataIfAny() async {
+    final pages = await _db.select(_db.pages).get();
+    final collections = await _db.select(_db.collections).get();
+    final tags = await _db.select(_db.tags).get();
+    final blocks = await _db.select(_db.blocks).get();
+    final attachments = await _db.select(_db.attachments).get();
+    final reminders = await _db.select(_db.reminders).get();
+    final pageCollections = await _db.select(_db.pageCollections).get();
+    final pageTags = await _db.select(_db.pageTags).get();
+
+    final totalLocalRows = pages.length +
+        collections.length +
+        tags.length +
+        blocks.length +
+        attachments.length +
+        reminders.length +
+        pageCollections.length +
+        pageTags.length;
+
+    if (totalLocalRows == 0) {
+      return 0;
+    }
+
+    // Read cover_image_vertical_offset (added via ALTER TABLE outside Drift table class)
+    final coverOffsets = <String, double>{};
+    try {
+      final rows = await _db
+          .customSelect('SELECT id, cover_image_vertical_offset FROM pages')
+          .get();
+      for (final row in rows) {
+        final offset = row.data['cover_image_vertical_offset'];
+        if (offset is num) {
+          coverOffsets[row.read<String>('id')] =
+              offset.toDouble().clamp(0.0, 1.0);
+        }
+      }
+    } catch (_) {}
+
+    final activeQueueRows = await (_db.select(_db.syncQueue)
+          ..where(
+            (tbl) => tbl.status.isIn([
+              SyncQueueItemStatus.pending.name,
+              SyncQueueItemStatus.waiting.name,
+              SyncQueueItemStatus.processing.name,
+            ]),
+          ))
+        .get();
+    final alreadyQueuedKeys = <String>{
+      for (final q in activeQueueRows) '${q.entityTable}:${q.entityId}',
+    };
+
+    var seededCount = 0;
+    final now = DateTime.now().toUtc();
+
+    await _db.transaction(() async {
+      // Clear stale processed batches since the remote Drive workspace is empty.
+      await _db.delete(_db.processedBatches).go();
+
+      Future<void> enqueueIfMissing({
+        required String table,
+        required String entityId,
+        required Map<String, dynamic> payload,
+        int? version,
+        DateTime? updatedAt,
+      }) async {
+        if (alreadyQueuedKeys.contains('$table:$entityId')) return;
+        await _db.into(_db.syncQueue).insert(
+              SyncQueueCompanion.insert(
+                id: const Uuid().v7(),
+                entityTable: table,
+                entityId: entityId,
+                operation: 'create',
+                payload: Value(jsonEncode(payload)),
+                version: Value(version),
+                updatedAt: Value(updatedAt?.toUtc()),
+                createdAt: Value(now.add(Duration(microseconds: seededCount))),
+                status: Value(SyncQueueItemStatus.pending.name),
+              ),
+            );
+        seededCount++;
+      }
+
+      final orderedPages = _orderParentFirst(
+        items: pages,
+        getId: (p) => p.id,
+        getParentId: (p) => p.parentPageId,
+      );
+      for (final page in orderedPages) {
+        final json = page.toDomain().toJson();
+        if (coverOffsets.containsKey(page.id)) {
+          json['coverImageVerticalOffset'] = coverOffsets[page.id];
+        }
+        await enqueueIfMissing(
+          table: 'pages',
+          entityId: page.id,
+          payload: json,
+          version: page.version,
+          updatedAt: page.updatedAt,
+        );
+      }
+
+      for (final col in collections) {
+        await enqueueIfMissing(
+          table: 'collections',
+          entityId: col.id,
+          payload: col.toDomain().toJson(),
+          version: col.version,
+          updatedAt: col.updatedAt,
+        );
+      }
+
+      for (final tag in tags) {
+        await enqueueIfMissing(
+          table: 'tags',
+          entityId: tag.id,
+          payload: tag.toDomain().toJson(),
+          version: tag.version,
+          updatedAt: tag.updatedAt,
+        );
+      }
+
+      final orderedBlocks = _orderParentFirst(
+        items: blocks,
+        getId: (b) => b.id,
+        getParentId: (b) => b.parentBlockId,
+      );
+      for (final block in orderedBlocks) {
+        await enqueueIfMissing(
+          table: 'blocks',
+          entityId: block.id,
+          payload: block.toDomain().toJson(),
+          version: block.version,
+          updatedAt: block.updatedAt,
+        );
+      }
+
+      for (final att in attachments) {
+        // Clear stale Drive IDs and reset local attachments to Pending so
+        // binary files re-upload into the clean Drive workspace as well.
+        var domainAtt = att.toDomain();
+        if (att.localPath != null && !att.deleted) {
+          domainAtt = domainAtt.copyWith(
+            driveFileId: null,
+            uploadStatus: AttachmentUploadStatus.pending,
+          );
+          await (_db.update(_db.attachments)
+                ..where((t) => t.id.equals(att.id)))
+              .write(
+            AttachmentsCompanion(
+              driveFileId: const Value(null),
+              uploadStatus: Value(AttachmentUploadStatus.pending.value),
+            ),
+          );
+        }
+        await enqueueIfMissing(
+          table: 'attachments',
+          entityId: att.id,
+          payload: domainAtt.toJson(),
+          version: att.version,
+          updatedAt: att.updatedAt,
+        );
+      }
+
+      for (final rem in reminders) {
+        await enqueueIfMissing(
+          table: 'reminders',
+          entityId: rem.id,
+          payload: ReminderMapper.fromDb(rem).toJson(),
+          version: rem.version,
+          updatedAt: rem.updatedAt,
+        );
+      }
+
+      for (final pc in pageCollections) {
+        await enqueueIfMissing(
+          table: 'page_collections',
+          entityId: '${pc.pageId}:${pc.collectionId}',
+          payload: {
+            'pageId': pc.pageId,
+            'collectionId': pc.collectionId,
+          },
+          version: 1,
+          updatedAt: now,
+        );
+      }
+
+      for (final pt in pageTags) {
+        await enqueueIfMissing(
+          table: 'page_tags',
+          entityId: '${pt.pageId}:${pt.tagId}',
+          payload: {
+            'pageId': pt.pageId,
+            'tagId': pt.tagId,
+          },
+          version: 1,
+          updatedAt: now,
+        );
+      }
+    });
+
+    return seededCount;
+  }
+
+  Future<int> _countUploadableQueueItems() async {
+    final now = DateTime.now().toUtc();
+    final rows = await (_db.select(_db.syncQueue)
+          ..where(
+            (tbl) =>
+                (tbl.status.equals(SyncQueueItemStatus.pending.name) |
+                    tbl.status.equals(SyncQueueItemStatus.waiting.name) |
+                    tbl.status.equals(SyncQueueItemStatus.processing.name)) &
+                (tbl.nextRetryAt.isNull() |
+                    tbl.nextRetryAt.isSmallerOrEqualValue(now)),
+          ))
+        .get();
+    return rows.length;
+  }
+
   Future<Result<void>> _runSyncCycle({required bool allowAuthRetry}) async {
     // 1. Authenticate (force refresh on retry after HTTP 401)
+    _reportProgress(0.02, 'Authenticating with Google...');
     final tokenResult = await _authService.getAccessToken(
       DriveConstants.oauthScopes,
       forceRefresh: !allowAuthRetry,
@@ -104,6 +389,7 @@ class SyncEngineRepositoryImpl implements SyncEngineRepository {
     final token = (tokenResult as Success<String>).value;
 
     // 2. Initialize provider
+    _reportProgress(0.08, 'Connecting to Google Drive...');
     final initResult = await _syncProvider.initialize(token);
     if (initResult is Error<void>) {
       if (allowAuthRetry && _isAuthFailure(initResult.failure)) {
@@ -124,9 +410,39 @@ class SyncEngineRepositoryImpl implements SyncEngineRepository {
     }
     final initialSavedCursor = syncState.lastDriveCursor;
 
+    // 2b. Auto-detect a clean/empty Drive workspace and re-upload all local data
+    final remoteCheckFuture = _checkRemoteHasBatches();
+    if (remoteCheckFuture != null) {
+      _reportProgress(0.14, 'Checking Google Drive...');
+      final remoteCheck = await remoteCheckFuture;
+      if (remoteCheck is Error<bool>) {
+        if (allowAuthRetry && _isAuthFailure(remoteCheck.failure)) {
+          return _runSyncCycle(allowAuthRetry: false);
+        }
+        return Error(remoteCheck.failure);
+      }
+      final hasRemote = (remoteCheck as Success<bool>).value;
+      if (!hasRemote) {
+        _reportProgress(0.18, 'Preparing local data for clean Drive...');
+        final seeded = await _seedLocalDataIfAny();
+        if (seeded > 0) {
+          syncState = syncState.copyWith(lastDriveCursor: null);
+          await _stateRepository.saveSyncState(syncState);
+        }
+      }
+    }
+
     // 3. Drain local queue items (Upload all pending batches)
     const leaseDuration = Duration(minutes: 5);
     Failure? firstUploadFailure;
+    final totalUploadItems = await _countUploadableQueueItems();
+    var uploadedItemsCount = 0;
+
+    if (totalUploadItems == 0) {
+      _reportProgress(0.55, 'No local changes to upload');
+    } else {
+      _reportProgress(0.20, 'Uploading changes (0/$totalUploadItems)...');
+    }
 
     for (var i = 0; i < _maxUploadBatchesPerSync; i++) {
       final batchResult = await _queueRepository.claimNextBatch(
@@ -197,11 +513,20 @@ class SyncEngineRepositoryImpl implements SyncEngineRepository {
               );
         });
         await _queueRepository.clearCompleted();
+
+        uploadedItemsCount += claimedItems.length;
+        final denominator = totalUploadItems > uploadedItemsCount
+            ? totalUploadItems
+            : uploadedItemsCount;
+        final fraction =
+            denominator > 0 ? uploadedItemsCount / denominator : 1.0;
+        _reportProgress(
+          0.20 + (0.35 * fraction),
+          'Uploading changes ($uploadedItemsCount/$denominator)...',
+        );
       } else if (uploadRes is Error<void>) {
         final failure = uploadRes.failure;
 
-        // If the access token expired mid-sync, release the batch back to
-        // waiting without burning retry attempts, refresh token, and retry once.
         if (allowAuthRetry && _isAuthFailure(failure)) {
           await _db.transaction(() async {
             final now = DateTime.now().toUtc();
@@ -222,7 +547,6 @@ class SyncEngineRepositoryImpl implements SyncEngineRepository {
         await _db.transaction(() async {
           final now = DateTime.now().toUtc();
           for (final item in claimedItems) {
-            // claimNextBatch already incremented attemptCount.
             final attempts = item.attemptCount;
             if (attempts >= _maxRetryAttempts) {
               await _queueRepository.updateStatus(
@@ -259,13 +583,11 @@ class SyncEngineRepositoryImpl implements SyncEngineRepository {
     }
 
     // 4. Download remote changes (page by page)
+    _reportProgress(0.58, 'Checking for remote updates...');
     String? currentCursor = syncState.lastDriveCursor;
     bool hasMorePages = true;
 
     if (currentCursor == null) {
-      // Bootstrap: capture Drive startPageToken BEFORE listing historical
-      // batches so batches uploaded during bootstrap are caught by delta sync
-      // and deduplicated via processedBatches.
       final startTokenRes = await _syncProvider.getStartPageToken();
       if (startTokenRes is Error<String>) {
         if (allowAuthRetry && _isAuthFailure(startTokenRes.failure)) {
@@ -276,7 +598,13 @@ class SyncEngineRepositoryImpl implements SyncEngineRepository {
       final bootstrapCursor = (startTokenRes as Success<String>).value;
 
       String? historyCursor;
+      var historyPage = 0;
       do {
+        historyPage++;
+        _reportProgress(
+          (0.60 + (historyPage * 0.03)).clamp(0.60, 0.78),
+          'Downloading Drive history (page $historyPage)...',
+        );
         final historyRes =
             await _syncProvider.downloadHistoricalBatches(historyCursor);
         if (historyRes is Error<SyncDownloadResult>) {
@@ -295,13 +623,21 @@ class SyncEngineRepositoryImpl implements SyncEngineRepository {
           return Error(processResult.failure);
         }
 
-        historyCursor = historyResult.nextCursor;
+        final nextHistory = historyResult.nextCursor;
+        if (nextHistory == historyCursor) break;
+        historyCursor = nextHistory;
       } while (historyCursor != null);
 
       currentCursor = bootstrapCursor;
     }
 
+    var deltaPage = 0;
     while (hasMorePages) {
+      deltaPage++;
+      _reportProgress(
+        (0.78 + (deltaPage * 0.02)).clamp(0.78, 0.84),
+        'Downloading remote changes...',
+      );
       final downloadRes = await _syncProvider.downloadChanges(currentCursor);
       if (downloadRes is Error<SyncDownloadResult>) {
         if (allowAuthRetry && _isAuthFailure(downloadRes.failure)) {
@@ -320,9 +656,9 @@ class SyncEngineRepositoryImpl implements SyncEngineRepository {
       }
 
       final newCursor = downloadResult.nextCursor ?? currentCursor;
-      hasMorePages = downloadResult.hasMore;
+      final stuckCursor = newCursor == currentCursor && downloadResult.hasMore;
+      hasMorePages = downloadResult.hasMore && !stuckCursor;
 
-      // 5. Persist cursor even when delta changes are empty after bootstrap
       if (newCursor != syncState.lastDriveCursor ||
           newCursor != initialSavedCursor ||
           changes.isNotEmpty) {
@@ -337,6 +673,8 @@ class SyncEngineRepositoryImpl implements SyncEngineRepository {
 
     // 6. Tombstone cleanup (retained safely)
     await _db.cleanupTombstones(retentionDays: 30);
+
+    _reportProgress(0.85, 'Metadata synced');
 
     if (firstUploadFailure != null) {
       return Error(firstUploadFailure);
@@ -425,7 +763,6 @@ class SyncEngineRepositoryImpl implements SyncEngineRepository {
     List<Map<String, dynamic>> changes,
     SyncStateEntity syncState,
   ) async {
-    // Group changes by batchId
     final batches = <String, List<Map<String, dynamic>>>{};
     final unbatchedChanges = <Map<String, dynamic>>[];
     for (final change in changes) {
@@ -437,20 +774,17 @@ class SyncEngineRepositoryImpl implements SyncEngineRepository {
       }
     }
 
-    // Process each batch in its own transaction
     for (final entry in batches.entries) {
       final batchId = entry.key;
       final batchChanges = entry.value;
 
       try {
         await _db.transaction(() async {
-          // Check idempotency
           final existingBatch = await (_db.select(_db.processedBatches)
                 ..where((tbl) => tbl.batchId.equals(batchId)))
               .getSingleOrNull();
           if (existingBatch != null) return;
 
-          // Strict batch validation
           for (final change in batchChanges) {
             final operation = change['operation'];
             final table = change['table'];
@@ -484,7 +818,6 @@ class SyncEngineRepositoryImpl implements SyncEngineRepository {
             }
           }
 
-          // Order changes for FK integrity (pages -> collections/tags -> blocks -> attachments -> reminders -> junctions)
           final orderedChanges = _orderChangesForDependencies(batchChanges);
 
           for (final change in orderedChanges) {
@@ -528,12 +861,10 @@ class SyncEngineRepositoryImpl implements SyncEngineRepository {
               );
         });
       } catch (e) {
-        // Cursor Safety: stop at first failed batch and do not advance cursor.
         return Error(SyncFailure('Failed processing batch $batchId: $e'));
       }
     }
 
-    // Process unbatched changes in dependency order
     final orderedUnbatched = _orderChangesForDependencies(unbatchedChanges);
     for (final change in orderedUnbatched) {
       try {

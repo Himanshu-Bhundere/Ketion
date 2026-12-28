@@ -56,6 +56,7 @@ class SyncUiState {
 
 class SyncController extends StateNotifier<SyncUiState> {
   final Ref _ref;
+  bool _operationInFlight = false;
 
   SyncController(this._ref) : super(const SyncUiState()) {
     unawaited(_init());
@@ -99,50 +100,79 @@ class SyncController extends StateNotifier<SyncUiState> {
     );
   }
 
+  void _clearProgress() {
+    _ref.read(syncProgressProvider.notifier).state = null;
+  }
+
   Future<Result<void>> signIn() async {
-    if (state.status == SyncUiStatus.syncing) {
+    if (_operationInFlight) {
       return const Error(SyncFailure('Sync already in progress'));
     }
 
+    _operationInFlight = true;
     state = state.copyWith(status: SyncUiStatus.syncing, clearError: true);
-    final authService = _ref.read(authServiceProvider);
-    final result = await authService.signIn(DriveConstants.oauthScopes);
+    _ref.read(syncProgressProvider.notifier).state = const SyncProgressSnapshot(
+      progress: 0.0,
+      message: 'Signing in with Google...',
+    );
 
-    if (result is Error<String>) {
-      final failure = result.failure;
+    try {
+      final authService = _ref.read(authServiceProvider);
+      final result = await authService.signIn(DriveConstants.oauthScopes);
+
+      if (result is Error<String>) {
+        final failure = result.failure;
+        state = state.copyWith(
+          status: failure is NetworkFailure
+              ? SyncUiStatus.offline
+              : SyncUiStatus.authenticationRequired,
+          isAuthenticated: false,
+          errorMessage: failure.message,
+        );
+        return Error(failure);
+      }
+
+      final email = await authService.getAccountEmail();
       state = state.copyWith(
-        status: failure is NetworkFailure
-            ? SyncUiStatus.offline
-            : SyncUiStatus.authenticationRequired,
+        isAuthenticated: true,
+        accountEmail: email,
+        clearError: true,
+      );
+
+      // Schedule periodic background sync on Android/iOS after sign-in.
+      try {
+        final settings =
+            await _ref.read(settingsRepositoryProvider).getSettings();
+        await _ref.read(appSettingsProvider.notifier).applySyncSchedule(
+              settings.syncFrequency,
+              autoSync: settings.autoSync,
+            );
+      } catch (e) {
+        appLogger.w('Failed to apply sync schedule after sign-in: $e');
+      }
+
+      // Run initial sync directly without re-checking `_operationInFlight` / `SyncUiStatus.syncing`.
+      return await _executeSync();
+    } catch (e) {
+      final failure = SyncFailure('Sign in failed: $e', error: e);
+      state = state.copyWith(
+        status: SyncUiStatus.authenticationRequired,
         isAuthenticated: false,
         errorMessage: failure.message,
       );
       return Error(failure);
+    } finally {
+      _clearProgress();
+      _operationInFlight = false;
     }
-
-    final email = await authService.getAccountEmail();
-    state = state.copyWith(
-      isAuthenticated: true,
-      accountEmail: email,
-      clearError: true,
-    );
-
-    // Schedule periodic background sync on Android/iOS after sign-in.
-    try {
-      final settings =
-          await _ref.read(settingsRepositoryProvider).getSettings();
-      await _ref
-          .read(appSettingsProvider.notifier)
-          .applySyncSchedule(settings.syncFrequency, autoSync: settings.autoSync);
-    } catch (_) {}
-
-    return syncNow();
   }
 
   Future<void> signOut() async {
     final authService = _ref.read(authServiceProvider);
     await authService.signOut();
     await _ref.read(syncSchedulerProvider).cancelBackgroundSync();
+    _clearProgress();
+    _operationInFlight = false;
     state = const SyncUiState(
       status: SyncUiStatus.authenticationRequired,
       isAuthenticated: false,
@@ -150,28 +180,45 @@ class SyncController extends StateNotifier<SyncUiState> {
   }
 
   Future<Result<void>> syncNow() async {
-    if (state.status == SyncUiStatus.syncing) {
+    if (_operationInFlight) {
       return const Error(SyncFailure('Sync already in progress'));
     }
 
-    final authService = _ref.read(authServiceProvider);
-    final isSignedIn = await authService.isSignedIn();
-    if (!isSignedIn) {
+    _operationInFlight = true;
+    try {
+      final authService = _ref.read(authServiceProvider);
+      final isSignedIn = await authService.isSignedIn();
+      if (!isSignedIn) {
+        state = state.copyWith(
+          status: SyncUiStatus.authenticationRequired,
+          isAuthenticated: false,
+          errorMessage: 'Please sign in to Google Drive to sync.',
+        );
+        return const Error(
+          SyncFailure(
+            'Please sign in to Google Drive to sync.',
+            isAuthError: true,
+          ),
+        );
+      }
+
+      state = state.copyWith(status: SyncUiStatus.syncing, clearError: true);
+      return await _executeSync();
+    } catch (e) {
+      final failure = SyncFailure('Sync failed: $e', error: e);
       state = state.copyWith(
-        status: SyncUiStatus.authenticationRequired,
-        isAuthenticated: false,
-        errorMessage: 'Please sign in to Google Drive to sync.',
+        status: SyncUiStatus.syncFailed,
+        errorMessage: failure.message,
       );
-      return const Error(
-        SyncFailure(
-          'Please sign in to Google Drive to sync.',
-          isAuthError: true,
-        ),
-      );
+      return Error(failure);
+    } finally {
+      _clearProgress();
+      _operationInFlight = false;
     }
+  }
 
-    state = state.copyWith(status: SyncUiStatus.syncing, clearError: true);
-
+  Future<Result<void>> _executeSync() async {
+    final authService = _ref.read(authServiceProvider);
     final result = await _ref
         .read(syncSchedulerProvider)
         .performImmediateSync(force: true);
@@ -211,6 +258,11 @@ class SyncController extends StateNotifier<SyncUiState> {
   }
 
   Future<Result<void>> fullResync() async {
+    if (_operationInFlight) {
+      return const Error(SyncFailure('Sync already in progress'));
+    }
+
+    _operationInFlight = true;
     try {
       final deviceId = await DeviceIdentity.getDeviceId();
       final providerId = _ref.read(syncProviderInterfaceProvider).providerId;
@@ -222,14 +274,24 @@ class SyncController extends StateNotifier<SyncUiState> {
               lastSyncTime: state.lastSyncedAt,
             ),
           );
+      state = state.copyWith(status: SyncUiStatus.syncing, clearError: true);
+      return await _executeSync();
     } catch (e) {
-      return Error(StorageFailure('Failed to reset sync cursor: $e'));
+      final failure = StorageFailure('Failed to reset sync cursor: $e');
+      state = state.copyWith(
+        status: SyncUiStatus.syncFailed,
+        errorMessage: failure.message,
+      );
+      return Error(failure);
+    } finally {
+      _clearProgress();
+      _operationInFlight = false;
     }
-    return syncNow();
   }
 
   void markSyncPending() {
-    if (state.status != SyncUiStatus.authenticationRequired &&
+    if (!_operationInFlight &&
+        state.status != SyncUiStatus.authenticationRequired &&
         state.status != SyncUiStatus.syncing) {
       state = state.copyWith(status: SyncUiStatus.syncPending);
     }

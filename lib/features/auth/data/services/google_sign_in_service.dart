@@ -108,14 +108,18 @@ class GoogleSignInService implements AuthService {
         return const Error(UnknownFailure('User canceled sign in'));
       }
 
-      final hasScope = await googleSignIn.requestScopes(effectiveScopes);
-      if (!hasScope) {
-        return const Error(
-          SyncFailure(
-            'Google Drive permission was not granted.',
-            isAuthError: true,
-          ),
-        );
+      // On iOS, google_sign_in already passes `scopes` during signIn(). Calling
+      // requestScopes() immediately afterward triggers a duplicate OAuth sheet.
+      if (kIsWeb || defaultTargetPlatform != TargetPlatform.iOS) {
+        final hasScope = await googleSignIn.requestScopes(effectiveScopes);
+        if (!hasScope) {
+          return const Error(
+            SyncFailure(
+              'Google Drive permission was not granted.',
+              isAuthError: true,
+            ),
+          );
+        }
       }
 
       final auth = await account.authentication;
